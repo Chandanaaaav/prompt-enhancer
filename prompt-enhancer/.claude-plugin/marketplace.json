@@ -1,0 +1,14 @@
+{
+  "name": "prompt-enhancer-marketplace",
+  "owner": {
+    "name": "prompt-enhancer contributors"
+  },
+  "plugins": [
+    {
+      "name": "prompt-enhancer",
+      "source": "./",
+      "description": "Turn rough prompts into clear, structured ones before Claude acts on them.",
+      "version": "0.1.0"
+    }
+  ]
+}

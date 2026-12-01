@@ -1,0 +1,518 @@
+import ctypes
+from ctypes import wintypes
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+
+# Win32 constants
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_NOREPEAT = 0x4000
+
+WM_HOTKEY = 0x0312
+WM_QUIT = 0x0012
+
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12  # Alt
+VK_A = 0x41
+VK_C = 0x43
+VK_E = 0x45
+VK_V = 0x56
+
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_NOACTIVATE = 0x08000000
+
+HOTKEY_ID = 1
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+ULONG_PTR = ctypes.c_size_t
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", wintypes.DWORD),
+        ("wParamL", wintypes.WORD),
+        ("wParamH", wintypes.WORD),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [
+        ("ki", KEYBDINPUT),
+        ("mi", MOUSEINPUT),
+        ("hi", HARDWAREINPUT),
+    ]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [
+        ("type", wintypes.DWORD),
+        ("union", _INPUT_UNION),
+    ]
+
+
+user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+user32.RegisterHotKey.restype = wintypes.BOOL
+user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.UnregisterHotKey.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostThreadMessageW.restype = wintypes.BOOL
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.GetClipboardSequenceNumber.argtypes = []
+user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wintypes.UINT
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+if hasattr(user32, "GetWindowLongPtrW"):
+    user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+
+
+def _make_key_input(vk: int, key_up: bool = False) -> INPUT:
+    flags = KEYEVENTF_KEYUP if key_up else 0
+    return INPUT(
+        type=INPUT_KEYBOARD,
+        union=_INPUT_UNION(ki=KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)),
+    )
+
+
+def send_chord(mod_vk: int, key_vk: int) -> None:
+    """Send a two-key shortcut chord (e.g. Ctrl+C, Ctrl+A, Ctrl+V)."""
+    seq = (INPUT * 4)(
+        _make_key_input(mod_vk, False),
+        _make_key_input(key_vk, False),
+        _make_key_input(key_vk, True),
+        _make_key_input(mod_vk, True),
+    )
+    user32.SendInput(4, seq, ctypes.sizeof(INPUT))
+
+
+def wait_modifiers_released(timeout_sec: float = 0.6) -> None:
+    """Wait until user releases Ctrl/Alt/Shift after triggering the global hotkey."""
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        held = any(
+            user32.GetAsyncKeyState(vk) & 0x8000
+            for vk in (VK_CONTROL, VK_MENU, VK_SHIFT)
+        )
+        if not held:
+            return
+        time.sleep(0.015)
+
+
+MODE_TEMPLATES = {
+    "auto": ["general", "app_builder", "output_format", "professional", "planning", "coding", "writing", "analytical", "concise"],
+    "user": ["general", "app_builder", "output_format", "professional", "planning", "coding", "writing", "analytical", "concise"],
+    "system": ["output_format", "app_builder", "general", "analytical", "coding", "concise"],
+    "image": ["image_general", "image_photography", "image_edit"],
+    "video": ["video_single", "video_storyboard", "video_i2v"],
+}
+
+
+class DesktopPromptEnhancerApp:
+    """System-wide Windows hotkey prompt enhancer reusing the extension's Qwen/offline core."""
+
+    def __init__(self) -> None:
+        self.base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.cli_path = os.path.join(self.base_dir, "enhance_cli.mjs")
+
+        self.root = tk.Tk()
+        self.root.title("Prompt Enhancer — Every AI Tool")
+        self.root.geometry("560x430")
+        self.root.minsize(480, 360)
+
+        self.provider_var = tk.StringVar(value="qwen_ollama")
+        self.mode_var = tk.StringVar(value="auto")
+        self.template_var = tk.StringVar(value="general")
+        self.status_var = tk.StringVar(value="Starting global hotkey listener...")
+
+        self.hotkey_thread_id = None
+        self.hotkey_label = "Ctrl+Alt+E"
+        self.busy_lock = threading.Lock()
+        self.toast_win = None
+        self.toast_hide_job = None
+
+        self._build_ui()
+        self._start_hotkey_thread()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _build_ui(self) -> None:
+        pad = {"padx": 12, "pady": 6}
+
+        header = ttk.Frame(self.root)
+        header.pack(fill="x", **pad)
+        ttk.Label(
+            header,
+            text="Prompt Enhancer (Every Windows App)",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(side="left")
+        ttk.Label(
+            header,
+            text="Hotkey: Ctrl+Alt+E",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="right")
+
+        controls = ttk.Frame(self.root)
+        controls.pack(fill="x", padx=12, pady=2)
+
+        ttk.Label(controls, text="AI:").grid(row=0, column=0, sticky="w", padx=(0, 4))
+        provider_box = ttk.Combobox(
+            controls,
+            textvariable=self.provider_var,
+            state="readonly",
+            width=18,
+            values=["qwen_ollama", "offline"],
+        )
+        provider_box.grid(row=0, column=1, sticky="w", padx=(0, 10))
+
+        ttk.Label(controls, text="Mode:").grid(row=0, column=2, sticky="w", padx=(0, 4))
+        mode_box = ttk.Combobox(
+            controls,
+            textvariable=self.mode_var,
+            state="readonly",
+            width=8,
+            values=list(MODE_TEMPLATES.keys()),
+        )
+        mode_box.grid(row=0, column=3, sticky="w", padx=(0, 10))
+        mode_box.bind("<<ComboboxSelected>>", self._on_mode_change)
+
+        ttk.Label(controls, text="Style:").grid(row=0, column=4, sticky="w", padx=(0, 4))
+        self.tpl_box = ttk.Combobox(
+            controls,
+            textvariable=self.template_var,
+            state="readonly",
+            width=18,
+            values=MODE_TEMPLATES["auto"],
+        )
+        self.tpl_box.grid(row=0, column=5, sticky="w")
+
+        status_bar = ttk.Label(
+            self.root,
+            textvariable=self.status_var,
+            foreground="#0b57d0",
+            wraplength=510,
+        )
+        status_bar.pack(fill="x", padx=12, pady=(4, 4))
+
+        ttk.Label(
+            self.root,
+            text="How to use: Click inside ANY AI chat box (Antigravity, Cursor, ChatGPT, Claude, VS Code, browser) and press Ctrl+Alt+E.",
+            wraplength=510,
+        ).pack(fill="x", padx=12, pady=(0, 6))
+
+        ttk.Label(self.root, text="Last Enhanced Prompt:").pack(anchor="w", padx=12)
+        self.output_text = tk.Text(self.root, height=11, wrap="word", font=("Segoe UI", 10))
+        self.output_text.pack(fill="both", expand=True, padx=12, pady=(2, 8))
+
+        actions = ttk.Frame(self.root)
+        actions.pack(fill="x", padx=12, pady=(0, 10))
+        ttk.Button(actions, text="Enhance Clipboard Now", command=self._enhance_clipboard_manual).pack(side="left")
+        ttk.Button(actions, text="Copy Output", command=self._copy_output).pack(side="left", padx=8)
+        ttk.Button(actions, text="Minimize", command=self.root.iconify).pack(side="right")
+
+    def _on_mode_change(self, _event=None) -> None:
+        choices = MODE_TEMPLATES.get(self.mode_var.get(), MODE_TEMPLATES["auto"])
+        self.tpl_box["values"] = choices
+        if self.template_var.get() not in choices:
+            self.template_var.set(choices[0])
+
+    def _call_on_ui(self, fn):
+        done = threading.Event()
+        box = {}
+
+        def wrapper():
+            try:
+                box["value"] = fn()
+            except Exception as exc:
+                box["error"] = exc
+            finally:
+                done.set()
+
+        self.root.after(0, wrapper)
+        done.wait(timeout=2.0)
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def _get_clipboard(self) -> str:
+        def _read():
+            try:
+                return self.root.clipboard_get()
+            except tk.TclError:
+                return ""
+
+        return self._call_on_ui(_read) or ""
+
+    def _set_clipboard(self, text: str) -> None:
+        def _write():
+            self.root.clipboard_clear()
+            if text:
+                self.root.clipboard_append(text)
+            self.root.update_idletasks()
+
+        self._call_on_ui(_write)
+
+    def _show_toast(self, message: str, duration_ms: int = 2400) -> None:
+        def _render():
+            if self.toast_hide_job is not None:
+                self.root.after_cancel(self.toast_hide_job)
+                self.toast_hide_job = None
+
+            if self.toast_win is None or not self.toast_win.winfo_exists():
+                win = tk.Toplevel(self.root)
+                win.overrideredirect(True)
+                win.attributes("-topmost", True)
+                win.configure(bg="#111827")
+                lbl = tk.Label(
+                    win,
+                    text="",
+                    bg="#111827",
+                    fg="#f9fafb",
+                    font=("Segoe UI", 10, "bold"),
+                    padx=14,
+                    pady=8,
+                )
+                lbl.pack()
+                win._label = lbl
+                win.update_idletasks()
+                if hasattr(user32, "GetWindowLongPtrW"):
+                    hwnd = win.winfo_id()
+                    ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+                    user32.SetWindowLongPtrW(
+                        hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                    )
+                self.toast_win = win
+
+            self.toast_win._label.config(text=message)
+            self.toast_win.update_idletasks()
+            sw = self.toast_win.winfo_screenwidth()
+            sh = self.toast_win.winfo_screenheight()
+            ww = self.toast_win.winfo_reqwidth()
+            wh = self.toast_win.winfo_reqheight()
+            self.toast_win.geometry(f"{ww}x{wh}+{sw - ww - 20}+{sh - wh - 64}")
+            self.toast_win.deiconify()
+
+            if duration_ms > 0:
+                self.toast_hide_job = self.root.after(duration_ms, self.toast_win.withdraw)
+
+        self.root.after(0, _render)
+
+    def _start_hotkey_thread(self) -> None:
+        thread = threading.Thread(target=self._hotkey_loop, daemon=True)
+        thread.start()
+
+    def _hotkey_loop(self) -> None:
+        self.hotkey_thread_id = kernel32.GetCurrentThreadId()
+        registered = user32.RegisterHotKey(
+            None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_E
+        )
+        if not registered:
+            registered = user32.RegisterHotKey(
+                None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_E
+            )
+            self.hotkey_label = "Ctrl+Alt+Shift+E"
+
+        if not registered:
+            self.root.after(
+                0,
+                lambda: self.status_var.set(
+                    "Could not register global hotkey (Ctrl+Alt+E in use). Use 'Enhance Clipboard Now'."
+                ),
+            )
+            return
+
+        self.root.after(
+            0,
+            lambda: self.status_var.set(
+                f"Ready! Press {self.hotkey_label} inside any AI app to enhance your prompt."
+            ),
+        )
+
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                threading.Thread(target=self._handle_hotkey, daemon=True).start()
+
+        user32.UnregisterHotKey(None, HOTKEY_ID)
+
+    def _capture_active_text(self) -> tuple[str, str]:
+        prev_clip = self._get_clipboard()
+        seq_before = user32.GetClipboardSequenceNumber()
+
+        send_chord(VK_CONTROL, VK_C)
+        for _ in range(12):
+            time.sleep(0.02)
+            if user32.GetClipboardSequenceNumber() != seq_before:
+                break
+
+        if user32.GetClipboardSequenceNumber() == seq_before:
+            send_chord(VK_CONTROL, VK_A)
+            time.sleep(0.04)
+            send_chord(VK_CONTROL, VK_C)
+            for _ in range(15):
+                time.sleep(0.02)
+                if user32.GetClipboardSequenceNumber() != seq_before:
+                    break
+
+        if user32.GetClipboardSequenceNumber() == seq_before:
+            return "", prev_clip
+
+        return self._get_clipboard(), prev_clip
+
+    def _run_enhance_cli(self, raw_prompt: str) -> dict:
+        cmd = [
+            "node",
+            self.cli_path,
+            "--provider",
+            self.provider_var.get(),
+            "--mode",
+            self.mode_var.get(),
+            "--template",
+            self.template_var.get(),
+        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(
+            cmd,
+            input=raw_prompt,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=90,
+            cwd=self.base_dir,
+            creationflags=creationflags,
+        )
+        if not proc.stdout.strip():
+            raise RuntimeError(proc.stderr.strip() or "Enhancer returned empty output.")
+        return json.loads(proc.stdout)
+
+    def _handle_hotkey(self) -> None:
+        if not self.busy_lock.acquire(blocking=False):
+            return
+        try:
+            wait_modifiers_released()
+            raw_text, prev_clip = self._capture_active_text()
+            if not raw_text.strip():
+                self._set_clipboard(prev_clip)
+                self._show_toast("No text found to enhance")
+                return
+
+            self._show_toast("✨ Enhancing prompt...", duration_ms=0)
+            self.root.after(0, lambda: self.status_var.set("Enhancing prompt..."))
+
+            result = self._run_enhance_cli(raw_text)
+            improved = (result.get("improvedPrompt") or "").strip()
+            if not result.get("ok") or not improved:
+                self._set_clipboard(prev_clip)
+                err = result.get("error") or "Enhancement failed"
+                self._show_toast(f"Enhance failed: {err}")
+                self.root.after(0, lambda: self.status_var.set(err))
+                return
+
+            self._set_clipboard(improved)
+            time.sleep(0.04)
+            send_chord(VK_CONTROL, VK_V)
+
+            used_fallback = bool(result.get("usedFallback"))
+            mode_label = "Offline fallback" if used_fallback else result.get("mode", "Qwen")
+            self._update_output_ui(improved, f"Enhanced via {mode_label} ({self.hotkey_label})")
+            self._show_toast(
+                "✨ Enhanced (offline fallback)" if used_fallback else "✨ Prompt enhanced!"
+            )
+        except Exception as exc:
+            self._show_toast(f"Error: {exc}")
+            self.root.after(0, lambda e=str(exc): self.status_var.set(f"Error: {e}"))
+        finally:
+            self.busy_lock.release()
+
+    def _enhance_clipboard_manual(self) -> None:
+        def _worker():
+            if not self.busy_lock.acquire(blocking=False):
+                return
+            try:
+                raw_text = self._get_clipboard()
+                if not raw_text.strip():
+                    self.root.after(0, lambda: self.status_var.set("Clipboard is empty."))
+                    return
+                self.root.after(0, lambda: self.status_var.set("Enhancing clipboard..."))
+                result = self._run_enhance_cli(raw_text)
+                improved = (result.get("improvedPrompt") or "").strip()
+                if result.get("ok") and improved:
+                    self._set_clipboard(improved)
+                    self._update_output_ui(improved, "Clipboard enhanced & copied! Ready to paste.")
+                else:
+                    err = result.get("error") or "Enhancement failed."
+                    self.root.after(0, lambda: self.status_var.set(err))
+            except Exception as exc:
+                self.root.after(0, lambda e=str(exc): self.status_var.set(f"Error: {e}"))
+            finally:
+                self.busy_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _update_output_ui(self, improved: str, status: str) -> None:
+        def _apply():
+            self.output_text.delete("1.0", "end")
+            self.output_text.insert("1.0", improved)
+            self.status_var.set(status)
+
+        self.root.after(0, _apply)
+
+    def _copy_output(self) -> None:
+        text = self.output_text.get("1.0", "end").strip()
+        if text:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.status_var.set("Copied enhanced prompt to clipboard.")
+
+    def _on_close(self) -> None:
+        if self.hotkey_thread_id:
+            user32.PostThreadMessageW(self.hotkey_thread_id, WM_QUIT, 0, 0)
+        self.root.destroy()
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    DesktopPromptEnhancerApp().run()

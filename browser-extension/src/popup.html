@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prompt Enhancer Universal</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <h1>Prompt Enhancer</h1>
+        <p class="subtitle">ChatGPT, Claude, Gemini &amp; any web box</p>
+      </div>
+      <div class="header-actions">
+        <span id="modeBadge" class="badge">Offline</span>
+        <button id="openWorkspaceBtn" class="ghost" type="button" title="Open Full Prompt Studio">
+          ↗ Studio
+        </button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button id="tabEnhance" class="tab active" type="button">Optimize</button>
+      <button id="tabSettings" class="tab" type="button">Connect AI</button>
+    </nav>
+
+    <section id="panelEnhance" class="panel active">
+      <div class="controls-grid">
+        <div>
+          <label class="label" for="promptModeSelect">Mode</label>
+          <select id="promptModeSelect">
+            <option value="auto">Auto (Text / Image / Video)</option>
+            <option value="user">User Prompt</option>
+            <option value="system">System Prompt</option>
+            <option value="image">Image Prompt</option>
+            <option value="video">Video Prompt</option>
+          </select>
+        </div>
+        <div>
+          <label class="label" for="templateSelect">Template</label>
+          <select id="templateSelect"></select>
+        </div>
+      </div>
+
+      <label class="label" for="roughPrompt">Original prompt</label>
+      <textarea
+        id="roughPrompt"
+        rows="4"
+        placeholder="e.g. rsme tips for rooman technologies"
+      ></textarea>
+
+      <div class="row">
+        <button id="analyzeBtn" class="secondary" type="button">Analyze</button>
+        <button id="enhanceBtn" class="primary" type="button">✨ Optimize</button>
+        <button id="copyBtn" class="secondary" type="button" disabled>Copy</button>
+      </div>
+
+      <div id="statusMsg" class="status" role="status"></div>
+
+      <div id="analysisBox" class="meta hidden">
+        <h3>Prompt Analysis (<span id="analysisScore">0</span>/10)</h3>
+        <div id="analysisBars" class="score-pills"></div>
+        <ul id="analysisIssues"></ul>
+      </div>
+
+      <div id="resultBox" class="result hidden">
+        <label class="label" for="improvedPrompt">Optimized prompt</label>
+        <textarea id="improvedPrompt" rows="5" readonly></textarea>
+        <div id="changesWrap" class="meta hidden">
+          <h3>What changed</h3>
+          <ul id="changesList"></ul>
+        </div>
+        <div id="questionsWrap" class="meta hidden">
+          <h3>Open questions</h3>
+          <ul id="questionsList"></ul>
+        </div>
+      </div>
+
+      <p class="hint">
+        In any web chat: click <strong>✨ Enhance</strong> or press <kbd>Alt</kbd>+<kbd>E</kbd>.
+        Need A/B testing &amp; history? Click <strong>↗ Studio</strong>.
+      </p>
+    </section>
+
+    <section id="panelSettings" class="panel">
+      <label class="label" for="providerSelect">AI Provider</label>
+      <select id="providerSelect">
+        <option value="offline">Built-in Offline (Typo &amp; template only)</option>
+        <option value="qwen_ollama">Qwen — Local Ollama (Free, no API key)</option>
+        <option value="qwen_openrouter">Qwen — OpenRouter (Cloud API)</option>
+        <option value="qwen_groq">Qwen — Groq (Fast Cloud API)</option>
+        <option value="qwen_dashscope">Qwen — Alibaba DashScope</option>
+        <option value="openai_compatible">OpenAI / Custom OpenAI-compatible</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="anthropic">Anthropic Claude</option>
+        <option value="ollama">Ollama — Other Local Model</option>
+      </select>
+
+      <div id="remoteFields">
+        <label class="label" for="baseUrlInput">Base URL</label>
+        <input id="baseUrlInput" type="url" placeholder="https://api.openai.com/v1" />
+
+        <label class="label" for="modelInput">Model</label>
+        <input id="modelInput" type="text" placeholder="gpt-4o-mini" />
+
+        <div id="apiKeyWrap">
+          <label class="label" for="apiKeyInput">API Key (stored locally)</label>
+          <input id="apiKeyInput" type="password" placeholder="sk-..." />
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="saveBtn" class="primary" type="button">Save Settings</button>
+      </div>
+      <div id="settingsStatus" class="status" role="status"></div>
+    </section>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

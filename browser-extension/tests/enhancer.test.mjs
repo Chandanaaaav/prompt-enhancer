@@ -1,0 +1,209 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  offlineAnalyze,
+  offlineEnhance,
+  parseAnalysisResponse,
+  parseEnhancementResponse,
+  stripImproveTag
+} from "../src/enhancer_core.js";
+import {
+  analyzeWithSettings,
+  buildProviderRequest,
+  enhanceWithSettings,
+  iterateWithSettings,
+  runPromptWithSettings
+} from "../src/providers.js";
+import { detectPromptModality, resolveModeAndTemplate } from "../src/meta_prompt.js";
+
+test("stripImproveTag removes #improve case-insensitively without breaking #improvement", () => {
+  assert.equal(stripImproveTag("refactor auth #improve"), "refactor auth");
+  assert.equal(stripImproveTag("fix bug #IMPROVE"), "fix bug");
+  assert.equal(stripImproveTag("propose an #improvement"), "propose an #improvement");
+});
+
+test("offlineEnhance fixes typos, supports system mode, and respects templates", () => {
+  const typoRes = offlineEnhance("rsme tips for rooman technologies");
+  assert.equal(typoRes.mode, "offline");
+  assert.match(typoRes.improvedPrompt, /^Resume tips for rooman technologies\./);
+  assert.ok(typoRes.changes.some((c) => c.includes("typo")));
+
+  const sysRes = offlineEnhance("help with code reviews", { mode: "system", template: "coding" });
+  assert.match(sysRes.improvedPrompt, /^Role & Objective:/);
+  assert.match(sysRes.improvedPrompt, /Instructions:/);
+
+  const conciseRes = offlineEnhance("rsme tips for rooman technologies", { template: "concise" });
+  assert.equal(conciseRes.improvedPrompt, "Resume tips for rooman technologies.");
+});
+
+test("offlineAnalyze scores clarity, specificity, context, structure, and spelling", () => {
+  const analysis = offlineAnalyze("rsme tips faster");
+  assert.ok(analysis.overallScore >= 1 && analysis.overallScore <= 10);
+  assert.ok(analysis.scores.spelling < 10);
+  assert.ok(analysis.issues.some((i) => i.includes("rsme -> resume")));
+  assert.ok(analysis.issues.some((i) => i.includes("faster")));
+});
+
+test("parseEnhancementResponse and parseAnalysisResponse handle JSON responses", () => {
+  const fenced = '```json\n{"improvedPrompt":"Give tailored resume tips for Rooman Technologies.","changes":["Fixed typo"],"openQuestions":[]}\n```';
+  const parsed = parseEnhancementResponse(fenced, "x");
+  assert.equal(parsed.mode, "ai");
+  assert.equal(parsed.improvedPrompt, "Give tailored resume tips for Rooman Technologies.");
+
+  const parsedAnalysis = parseAnalysisResponse(
+    JSON.stringify({
+      overallScore: 8,
+      scores: { clarity: 8, specificity: 8, context: 7, structure: 8, spelling: 9 },
+      strengths: ["Clear"],
+      issues: [],
+      suggestions: []
+    }),
+    "x"
+  );
+  assert.equal(parsedAnalysis.mode, "ai");
+  assert.equal(parsedAnalysis.overallScore, 8);
+});
+
+test("buildProviderRequest builds valid requests for Qwen presets and other providers", () => {
+  const qwenOllama = buildProviderRequest("rsme tips", {
+    provider: "qwen_ollama",
+    baseUrl: "http://localhost:11434",
+    model: "qwen2.5:3b"
+  });
+  assert.equal(qwenOllama.url, "http://localhost:11434/api/chat");
+
+  const qwenOpenRouter = buildProviderRequest("rsme tips", {
+    provider: "qwen_openrouter",
+    apiKey: "or-key"
+  });
+  assert.equal(qwenOpenRouter.url, "https://openrouter.ai/api/v1/chat/completions");
+
+  const qwenGroq = buildProviderRequest("rsme tips", {
+    provider: "qwen_groq",
+    apiKey: "gsk-key"
+  });
+  assert.equal(qwenGroq.url, "https://api.groq.com/openai/v1/chat/completions");
+
+  const qwenDashscope = buildProviderRequest("rsme tips", {
+    provider: "qwen_dashscope",
+    apiKey: "ds-key"
+  });
+  assert.equal(qwenDashscope.url, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions");
+});
+
+test("enhanceWithSettings, analyzeWithSettings, and runPromptWithSettings handle Qwen and errors", async () => {
+  const ollama403Fetch = async () => ({ ok: false, status: 403, statusText: "Forbidden", text: async () => "" });
+  await assert.rejects(
+    () => enhanceWithSettings("rsme tips", { provider: "qwen_ollama" }, {}, ollama403Fetch),
+    /OLLAMA_ORIGINS=\*/
+  );
+
+  await assert.rejects(
+    () => runPromptWithSettings({ promptText: "hi" }, { provider: "offline" }),
+    /Connect an AI model/
+  );
+
+  const mockQwenFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      message: {
+        content: JSON.stringify({
+          improvedPrompt: "Provide tailored resume tips for applying to Rooman Technologies.",
+          changes: ["Corrected spelling"],
+          openQuestions: []
+        })
+      }
+    })
+  });
+
+  const aiRes = await enhanceWithSettings(
+    "rsme tips for rooman technologies",
+    { provider: "qwen_ollama" },
+    { mode: "user", template: "writing" },
+    mockQwenFetch
+  );
+  assert.equal(aiRes.mode, "ai");
+  assert.match(aiRes.improvedPrompt, /Rooman Technologies/);
+
+  const analyzeRes = await analyzeWithSettings("rsme tips", { provider: "offline" });
+  assert.equal(analyzeRes.mode, "offline");
+  assert.ok(analyzeRes.scores.spelling < 10);
+
+  const runOut = await runPromptWithSettings(
+    { promptText: "Give resume tips", testContent: "Java backend role" },
+    { provider: "qwen_ollama" },
+    async () => ({ ok: true, json: async () => ({ message: { content: "1. Highlight Java APIs" } }) })
+  );
+  assert.equal(runOut, "1. Highlight Java APIs");
+});
+
+test("auto modality detection, image/video templates, direct text parsing, and iterate work", async () => {
+  assert.equal(detectPromptModality("draw a cyberpunk cat photo in 16:9"), "image");
+  assert.equal(detectPromptModality("create a cinematic video clip with camera pan"), "video");
+  assert.equal(detectPromptModality("build me a todo app"), "user");
+
+  const resolvedImg = resolveModeAndTemplate("make a portrait photo of an astronaut", {
+    mode: "auto",
+    template: "general"
+  });
+  assert.deepEqual(resolvedImg, { effectiveMode: "image", effectiveTemplate: "image_general" });
+
+  const resolvedVid = resolveModeAndTemplate("generate a sora video of waves crashing", {
+    mode: "auto",
+    template: "general"
+  });
+  assert.deepEqual(resolvedVid, { effectiveMode: "video", effectiveTemplate: "video_single" });
+
+  const resolvedApp = resolveModeAndTemplate("build me an expense tracker app", {
+    mode: "auto",
+    template: "general"
+  });
+  assert.deepEqual(resolvedApp, { effectiveMode: "user", effectiveTemplate: "app_builder" });
+
+  const resolvedHostImg = resolveModeAndTemplate("neon alley cat", {
+    mode: "auto",
+    template: "general",
+    pageHost: "www.midjourney.com"
+  });
+  assert.deepEqual(resolvedHostImg, { effectiveMode: "image", effectiveTemplate: "image_general" });
+
+  const resolvedHostApp = resolveModeAndTemplate("expense tracker", {
+    mode: "auto",
+    template: "general",
+    pageHost: "bolt.new"
+  });
+  assert.deepEqual(resolvedHostApp, { effectiveMode: "user", effectiveTemplate: "app_builder" });
+
+  const directParsed = parseEnhancementResponse(
+    "Optimized prompt: \"A red fox resting in dappled morning forest light.\"",
+    "fox",
+    { mode: "image" }
+  );
+  assert.equal(directParsed.mode, "ai");
+  assert.equal(directParsed.improvedPrompt, "A red fox resting in dappled morning forest light.");
+
+  const offlineImg = offlineEnhance("a cozy cabin in snow", { mode: "image", template: "image_general" });
+  assert.match(offlineImg.improvedPrompt, /directional lighting/i);
+
+  const offlineVid = offlineEnhance("drone flying over ocean cliffs", {
+    mode: "video",
+    template: "video_storyboard"
+  });
+  assert.match(offlineVid.improvedPrompt, /Visual continuity:/);
+  assert.match(offlineVid.improvedPrompt, /Shot 1:/);
+
+  const iterated = await iterateWithSettings(
+    "A cat on a windowsill.",
+    "Add golden hour lighting",
+    { provider: "qwen_ollama" },
+    { mode: "image" },
+    async () => ({
+      ok: true,
+      json: async () => ({
+        message: { content: "A ginger cat curled on a sunlit windowsill in warm golden hour light." }
+      })
+    })
+  );
+  assert.match(iterated.improvedPrompt, /golden hour/i);
+});

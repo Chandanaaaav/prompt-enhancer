@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prompt Enhancer Studio</title>
+    <link rel="stylesheet" href="workspace.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">✨</span>
+        <div>
+          <h1>Prompt Enhancer Studio</h1>
+          <p class="sub">Optimize, analyze, and A/B test prompts across any AI model</p>
+        </div>
+      </div>
+
+      <div class="mode-switch" role="tablist">
+        <button class="mode-btn active" type="button" data-mode="auto">Auto</button>
+        <button class="mode-btn" type="button" data-mode="user">User</button>
+        <button class="mode-btn" type="button" data-mode="system">System</button>
+        <button class="mode-btn" type="button" data-mode="image">Image</button>
+        <button class="mode-btn" type="button" data-mode="video">Video</button>
+      </div>
+
+      <div class="top-actions">
+        <span id="providerBadge" class="badge">Offline</span>
+        <button id="toggleSettingsBtn" class="btn secondary" type="button">⚙ Model &amp; API Key</button>
+      </div>
+    </header>
+
+    <section id="settingsDrawer" class="card drawer hidden">
+      <h2>Connect AI Model</h2>
+      <div class="settings-grid">
+        <div>
+          <label for="wsProvider">Provider</label>
+          <select id="wsProvider">
+            <option value="offline">Built-in Offline (Typo &amp; template only)</option>
+            <option value="qwen_ollama">Qwen — Local Ollama (Free, no API key)</option>
+            <option value="qwen_openrouter">Qwen — OpenRouter (Cloud API)</option>
+            <option value="qwen_groq">Qwen — Groq (Fast Cloud API)</option>
+            <option value="qwen_dashscope">Qwen — Alibaba DashScope</option>
+            <option value="openai_compatible">OpenAI / Custom OpenAI-compatible</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="ollama">Ollama — Other Local Model</option>
+          </select>
+        </div>
+        <div id="wsBaseUrlWrap">
+          <label for="wsBaseUrl">Base URL</label>
+          <input id="wsBaseUrl" type="url" />
+        </div>
+        <div id="wsModelWrap">
+          <label for="wsModel">Model</label>
+          <input id="wsModel" type="text" />
+        </div>
+        <div id="wsApiKeyWrap">
+          <label for="wsApiKey">API Key (stored locally)</label>
+          <input id="wsApiKey" type="password" placeholder="Paste API key..." />
+        </div>
+      </div>
+      <div class="row-end">
+        <span id="wsSettingsStatus" class="status"></span>
+        <button id="wsSaveSettingsBtn" class="btn primary" type="button">Save Settings</button>
+      </div>
+    </section>
+
+    <main class="studio-grid">
+      <section class="col">
+        <div class="card">
+          <div class="card-head">
+            <h2>Original Prompt</h2>
+            <span id="wsStatus" class="status"></span>
+          </div>
+          <textarea
+            id="wsOriginal"
+            rows="6"
+            placeholder="Enter the rough prompt you want to optimize (e.g., rsme tips for rooman technologies)..."
+          ></textarea>
+
+          <div class="toolbar">
+            <div>
+              <label for="wsTemplate">Optimization Template</label>
+              <select id="wsTemplate"></select>
+            </div>
+            <div class="btn-group">
+              <button id="wsAnalyzeBtn" class="btn secondary" type="button">Analyze</button>
+              <button id="wsOptimizeBtn" class="btn primary" type="button">✨ Optimize</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="wsAnalysisCard" class="card hidden">
+          <div class="card-head">
+            <h2>Prompt Analysis</h2>
+            <span class="score-badge"><span id="wsOverallScore">0</span> / 10</span>
+          </div>
+          <div id="wsScorePills" class="pills"></div>
+          <div class="analysis-cols">
+            <div>
+              <h3>Issues</h3>
+              <ul id="wsIssuesList"></ul>
+            </div>
+            <div>
+              <h3>Suggestions</h3>
+              <ul id="wsSuggestionsList"></ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Optimization Workspace</h2>
+            <div class="btn-group">
+              <button id="wsIterateBtn" class="btn secondary" type="button" disabled>↻ Refine Further</button>
+              <button id="wsCopyBtn" class="btn secondary" type="button" disabled>Copy</button>
+            </div>
+          </div>
+          <textarea
+            id="wsOptimized"
+            rows="8"
+            placeholder="Optimized prompt will appear here..."
+          ></textarea>
+          <div id="wsMetaRow" class="analysis-cols hidden">
+            <div>
+              <h3>What Changed</h3>
+              <ul id="wsChangesList"></ul>
+            </div>
+            <div>
+              <h3>Open Questions</h3>
+              <ul id="wsQuestionsList"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="col">
+        <div class="card">
+          <div class="card-head">
+            <h2>A/B Test Content</h2>
+            <button id="wsRunAbBtn" class="btn primary" type="button">▶ Run A/B Test</button>
+          </div>
+          <textarea
+            id="wsTestContent"
+            rows="4"
+            placeholder="Optional input/context to test both Original (A) and Optimized (B) prompts against your connected AI model..."
+          ></textarea>
+          <div id="wsAbStatus" class="status"></div>
+        </div>
+
+        <div class="ab-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>A: Original Output</h2>
+            </div>
+            <pre id="wsOutputA" class="output-pane">Run an A/B test to compare outputs...</pre>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2>B: Optimized Output</h2>
+            </div>
+            <pre id="wsOutputB" class="output-pane">Run an A/B test to compare outputs...</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Recent History</h2>
+            <button id="wsClearHistoryBtn" class="btn secondary" type="button">Clear</button>
+          </div>
+          <div id="wsHistoryList" class="history-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="workspace.js"></script>
+  </body>
+</html>

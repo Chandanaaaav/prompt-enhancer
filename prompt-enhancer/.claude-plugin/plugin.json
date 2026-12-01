@@ -1,0 +1,17 @@
+{
+  "name": "prompt-enhancer",
+  "version": "0.2.0",
+  "description": "Prompt optimization, token compression, code optimization, test review, and automatic Haiku/Sonnet/Opus model modulation for Claude Code.",
+  "author": {
+    "name": "prompt-enhancer contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "prompts",
+    "tokens",
+    "code-optimizer",
+    "test-review",
+    "model-routing",
+    "hooks"
+  ]
+}

@@ -1,0 +1,103 @@
+ #pe-universal-bar {
+   position: fixed;
+   z-index: 2147483646;
+   display: inline-flex;
+   align-items: center;
+   gap: 2px;
+   padding: 2px;
+   border-radius: 999px;
+   border: 1px solid rgba(99, 102, 241, 0.45);
+   background: #111827;
+   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+ }
+
+ #pe-mode-cycle,
+ #pe-universal-btn {
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   border: none;
+   border-radius: 999px;
+   background: transparent;
+   color: #f9fafb;
+   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+   font-size: 11px;
+   font-weight: 600;
+   line-height: 1.2;
+   cursor: pointer;
+   transition: background 0.12s ease, color 0.12s ease;
+ }
+
+ #pe-mode-cycle {
+   padding: 4px 8px;
+   color: #c7d2fe;
+   background: rgba(99, 102, 241, 0.16);
+ }
+
+ #pe-mode-cycle:hover:not(:disabled) {
+   background: rgba(99, 102, 241, 0.34);
+ }
+
+ #pe-universal-btn {
+   padding: 4px 10px;
+   font-size: 12px;
+ }
+
+ #pe-universal-btn:hover:not(:disabled) {
+   background: #4f46e5;
+ }
+
+ #pe-universal-btn:disabled,
+ #pe-mode-cycle:disabled {
+   opacity: 0.65;
+   cursor: wait;
+ }
+
+ #pe-universal-toast {
+   position: fixed;
+   right: 16px;
+   bottom: 16px;
+   z-index: 2147483647;
+   max-width: 360px;
+   padding: 10px 12px;
+   border-radius: 10px;
+   border: 1px solid rgba(99, 102, 241, 0.4);
+   background: #111827;
+   color: #f3f4f6;
+   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+   font-size: 12px;
+   line-height: 1.4;
+   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+ }
+
+ #pe-universal-toast.pe-error {
+   border-color: #ef4444;
+ }
+
+ #pe-universal-toast .pe-toast-header {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   gap: 8px;
+   margin-bottom: 4px;
+ }
+
+ #pe-universal-toast .pe-toast-actions {
+   display: flex;
+   gap: 6px;
+ }
+
+ #pe-universal-toast .pe-toast-actions button {
+   border: 1px solid rgba(255, 255, 255, 0.2);
+   background: rgba(255, 255, 255, 0.08);
+   color: #f9fafb;
+   border-radius: 6px;
+   padding: 2px 7px;
+   font-size: 11px;
+   cursor: pointer;
+ }
+
+ #pe-universal-toast .pe-toast-body {
+   white-space: pre-wrap;
+   color: #d1d5db;
+ }

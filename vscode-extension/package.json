@@ -1,0 +1,83 @@
+{
+  "name": "prompt-enhancer-universal",
+  "displayName": "Prompt Enhancer Universal",
+  "description": "Enhance rough prompts into structured prompts for Apps, Text, System, Image, and Video using local Qwen (Ollama), Cloud APIs, or Offline mode.",
+  "version": "0.1.0",
+  "publisher": "chandana",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "prompt-enhancer-sidebar",
+          "title": "Prompt Enhancer",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "prompt-enhancer-sidebar": [
+        {
+          "type": "webview",
+          "id": "promptEnhancer.sidebarView",
+          "name": "Prompt Enhancer"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "promptEnhancer.enhanceEditor",
+        "title": "Prompt Enhancer: Enhance Selection or Active File"
+      },
+      {
+        "command": "promptEnhancer.enhanceClipboard",
+        "title": "Prompt Enhancer: Enhance Clipboard Prompt"
+      },
+      {
+        "command": "promptEnhancer.openStudio",
+        "title": "Prompt Enhancer: Open Studio (A/B Test & History)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "promptEnhancer.enhanceEditor",
+        "key": "ctrl+alt+e",
+        "mac": "cmd+alt+e",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "promptEnhancer.enhanceClipboard",
+        "key": "ctrl+alt+shift+e",
+        "mac": "cmd+alt+shift+e"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "promptEnhancer.enhanceEditor",
+          "group": "1_modification@100"
+        }
+      ]
+    },
+    "chatParticipants": [
+      {
+        "id": "prompt-enhancer.enhancer",
+        "name": "enhancer",
+        "fullName": "Prompt Enhancer",
+        "description": "Optimize rough prompts for Apps, Text, System, Image, and Video",
+        "isSticky": false
+      }
+    ]
+  }
+}
