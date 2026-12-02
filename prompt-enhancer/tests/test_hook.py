@@ -129,14 +129,31 @@ class TestImprovePromptHook(unittest.TestCase):
         from token_optimizer import compress_prompt
 
         verbose = (
-            "Could you please kindly in order to fix this bug?\n"
-            "Could you please kindly in order to fix this bug?\n"
+            "Could you please kindly in order to fix `auth_fn` for {{target_env}}?\n"
+            "Could you please kindly in order to fix `auth_fn` for {{target_env}}?\n"
             "```python\ndef add(a, b):\n    return a + b\n```"
         )
         res = compress_prompt(verbose)
         self.assertLess(res["compressedTokens"], res["originalTokens"])
+        self.assertIn("`auth_fn`", res["compressed"])
+        self.assertIn("{{target_env}}", res["compressed"])
         self.assertIn("def add(a, b):", res["compressed"])
-        self.assertEqual(res["compressed"].count("fix this bug?"), 1)
+        self.assertEqual(res["compressed"].count("`auth_fn`"), 1)
+
+    def test_disable_flags_turn_off_hook_or_token_optimizer(self) -> None:
+        disabled_res = run_hook(
+            json.dumps({"prompt": "Fix bug #improve #tokens"}),
+            env_overrides={"PROMPT_ENHANCER_DISABLED": "1"},
+        )
+        self.assertEqual(disabled_res.returncode, 0)
+        self.assertEqual(disabled_res.stdout, b"")
+
+        no_tokens_res = run_hook(
+            json.dumps({"prompt": "Fix bug #tokens"}),
+            env_overrides={"PROMPT_ENHANCER_TOKENS": "0"},
+        )
+        self.assertEqual(no_tokens_res.returncode, 0)
+        self.assertEqual(no_tokens_res.stdout, b"")
 
     def test_model_modulator_routes_by_task_complexity(self) -> None:
         sys.path.insert(0, str(PLUGIN_ROOT / "hooks"))

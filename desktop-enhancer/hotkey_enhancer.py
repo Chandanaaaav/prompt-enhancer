@@ -350,7 +350,8 @@ class DesktopPromptEnhancerApp:
         sh = self.root.winfo_screenheight()
         default_pos = (max(20, sw - pill_w - 28), max(20, sh - pill_h - 115))
         try:
-            data = json.loads(open(self._pill_pos_file(), encoding="utf-8").read())
+            with open(self._pill_pos_file(), encoding="utf-8") as fh:
+                data = json.load(fh)
             x = max(0, min(sw - pill_w, int(data["x"])))
             y = max(0, min(sh - pill_h, int(data["y"])))
             return (x, y)
@@ -417,6 +418,21 @@ class DesktopPromptEnhancerApp:
         self.pill_enhance_btn.bind("<Leave>", lambda _e: self.pill_enhance_btn.config(bg="#4f46e5"))
         self.pill_enhance_btn.bind("<ButtonRelease-1>", lambda _e: self._on_pill_enhance_click())
 
+        self.pill_close_btn = tk.Label(
+            inner,
+            text="×",
+            bg="#111827",
+            fg="#9ca3af",
+            font=("Segoe UI", 10, "bold"),
+            padx=6,
+            pady=2,
+            cursor="hand2",
+        )
+        self.pill_close_btn.pack(side="left", padx=(3, 0))
+        self.pill_close_btn.bind("<Enter>", lambda _e: self.pill_close_btn.config(fg="#ffffff"))
+        self.pill_close_btn.bind("<Leave>", lambda _e: self.pill_close_btn.config(fg="#9ca3af"))
+        self.pill_close_btn.bind("<ButtonRelease-1>", lambda _e: self._hide_pill())
+
         pill.update_idletasks()
         pw = pill.winfo_reqwidth()
         ph = pill.winfo_reqheight()
@@ -424,6 +440,10 @@ class DesktopPromptEnhancerApp:
         pill.geometry(f"{pw}x{ph}+{px}+{py}")
         self._apply_noactivate(pill)
         self.pill_win = pill
+
+    def _hide_pill(self) -> None:
+        self.show_pill_var.set(False)
+        self._toggle_pill()
 
     def _toggle_pill(self) -> None:
         if not self.pill_win:
@@ -713,5 +733,28 @@ class DesktopPromptEnhancerApp:
         self.root.mainloop()
 
 
+def _replace_previous_instance() -> None:
+    """Ensure only one hotkey_enhancer.py process runs so floating pills never stack."""
+    folder = os.path.join(os.environ.get("LOCALAPPDATA", os.path.dirname(os.path.abspath(__file__))), "PromptEnhancer")
+    os.makedirs(folder, exist_ok=True)
+    pid_file = os.path.join(folder, "enhancer.pid")
+    my_pid = os.getpid()
+    if os.path.exists(pid_file):
+        try:
+            old_pid = int(open(pid_file, encoding="utf-8").read().strip())
+            if old_pid and old_pid != my_pid:
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                subprocess.run(
+                    ["taskkill", "/F", "/PID", str(old_pid)],
+                    capture_output=True,
+                    creationflags=creationflags,
+                )
+        except Exception:
+            pass
+    with open(pid_file, "w", encoding="utf-8") as fh:
+        fh.write(str(my_pid))
+
+
 if __name__ == "__main__":
+    _replace_previous_instance()
     DesktopPromptEnhancerApp().run()

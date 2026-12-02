@@ -2,27 +2,35 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import sys
 
-FILLER_PATTERNS = [
-    re.compile(r"\b(?:please\s+kindly|kindly\s+please|if\s+you\s+don'?t\s+mind)\b", re.I),
-    re.compile(r"\b(?:could\s+you\s+please|would\s+you\s+please|can\s+you\s+please)\b", re.I),
-    re.compile(r"\b(?:i\s+would\s+really\s+appreciate\s+it\s+if\s+you\s+could)\b", re.I),
-    re.compile(r"\b(?:thank\s+you\s+(?:so\s+much|very\s+much)\s+in\s+advance)\b", re.I),
-    re.compile(r"\b(?:basically|actually|honestly|literally|just\s+wanted\s+to\s+say\s+that)\b", re.I),
-    re.compile(r"\b(?:in\s+order\s+to)\b", re.I),
-    re.compile(r"\b(?:due\s+to\s+the\s+fact\s+that)\b", re.I),
-    re.compile(r"\b(?:at\s+this\s+point\s+in\s+time)\b", re.I),
-]
-
-REPLACEMENTS = [
+PHRASE_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(?:please\s+kindly|kindly\s+please|kindly|if\s+you\s+don'?t\s+mind)\b", re.I), ""),
+    (
+        re.compile(
+            r"^\s*(?:could\s+you(?:\s+please)?|would\s+you(?:\s+please)?|"
+            r"can\s+you(?:\s+please)?|i\s+would\s+really\s+appreciate\s+it\s+if\s+you\s+could|"
+            r"i\s+would\s+like\s+you\s+to|please\s+help\s+me\s+(?:to\s+)?|please)\s*",
+            re.I | re.M,
+        ),
+        "",
+    ),
+    (re.compile(r"\bthank\s+you\s+(?:so\s+much|very\s+much)?\s*in\s+advance[.!]?", re.I), ""),
+    (re.compile(r"\b(?:basically|actually|honestly|literally|just\s+wanted\s+to\s+say\s+that)\b", re.I), ""),
+    (re.compile(r"^\s*in\s+order\s+to\s+", re.I | re.M), ""),
     (re.compile(r"\bin\s+order\s+to\b", re.I), "to"),
     (re.compile(r"\bdue\s+to\s+the\s+fact\s+that\b", re.I), "because"),
     (re.compile(r"\bat\s+this\s+point\s+in\s+time\b", re.I), "now"),
-    (re.compile(r"\bi\s+would\s+like\s+you\s+to\b", re.I), ""),
-    (re.compile(r"\bplease\s+help\s+me\s+(?:to\s+)?\b", re.I), ""),
+    (re.compile(r"\bfor\s+the\s+purpose\s+of\b", re.I), "to"),
+    (re.compile(r"\bin\s+the\s+event\s+that\b", re.I), "if"),
+    (re.compile(r"\bwith\s+regard\s+to\b", re.I), "about"),
 ]
+
+FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")
+INLINE_PROTECT_RE = re.compile(r"(`[^`\n]+`|\{\{[^{}]+\}\})")
 
 
 def estimate_tokens(text: str) -> int:
@@ -36,7 +44,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def compress_prompt(text: str) -> dict[str, object]:
-    """Compress redundant filler and duplicate lines while preserving code/placeholders."""
+    """Compress filler and duplicate lines while preserving code blocks, inline code, and placeholders."""
     original = str(text or "").strip()
     if not original:
         return {
@@ -47,40 +55,48 @@ def compress_prompt(text: str) -> dict[str, object]:
             "savedPercent": 0.0,
         }
 
-    # Preserve fenced code blocks untouched.
-    blocks: list[str] = []
+    fenced_blocks: list[str] = []
+    inline_tokens: list[str] = []
 
-    def _stash_code(match: re.Match[str]) -> str:
-        blocks.append(match.group(0))
-        return f"__CODE_BLOCK_{len(blocks) - 1}__"
+    def _stash_fenced(match: re.Match[str]) -> str:
+        fenced_blocks.append(match.group(0))
+        return f"__FENCED_BLOCK_{len(fenced_blocks) - 1}__"
 
-    working = re.sub(r"```[\s\S]*?```", _stash_code, original)
+    def _stash_inline(match: re.Match[str]) -> str:
+        inline_tokens.append(match.group(0))
+        return f"__INLINE_{len(inline_tokens) - 1}__"
 
-    for pattern, repl in REPLACEMENTS:
+    working = FENCED_CODE_RE.sub(_stash_fenced, original)
+    working = INLINE_PROTECT_RE.sub(_stash_inline, working)
+
+    for pattern, repl in PHRASE_REPLACEMENTS:
         working = pattern.sub(repl, working)
-    for pattern in FILLER_PATTERNS[:5]:
-        working = pattern.sub("", working)
 
-    # Deduplicate identical non-empty prose lines while keeping order.
+    for idx, token_val in enumerate(inline_tokens):
+        working = working.replace(f"__INLINE_{idx}__", token_val)
+
     seen_lines: set[str] = set()
     deduped: list[str] = []
     for line in working.splitlines():
-        compact_line = re.sub(r"[ \t]+", " ", line).strip()
-        if not compact_line:
+        indent_match = re.match(r"^(\s*)", line)
+        indent = indent_match.group(1) if indent_match else ""
+        body = re.sub(r"[ \t]+", " ", line[len(indent) :]).strip()
+        if not body:
             if deduped and deduped[-1] != "":
                 deduped.append("")
             continue
-        key = compact_line.lower()
-        if key not in seen_lines or compact_line.startswith("__CODE_BLOCK_"):
+        body = re.sub(r"\s+([,.;:!?])", r"\1", body)
+        body = re.sub(r"([.?!])\1{2,}", r"\1", body)
+        if body[0].islower() and not body.startswith(("__FENCED_BLOCK_", "`", "{{")):
+            body = body[0].upper() + body[1:]
+        key = body.lower()
+        if key not in seen_lines or body.startswith("__FENCED_BLOCK_"):
             seen_lines.add(key)
-            deduped.append(compact_line)
+            deduped.append(f"{indent}{body}")
 
     compressed = "\n".join(deduped).strip()
-    compressed = re.sub(r"\s+([,.;:!?])", r"\1", compressed)
-    compressed = re.sub(r"([.?!])\1{2,}", r"\1", compressed)
-
-    for idx, block in enumerate(blocks):
-        compressed = compressed.replace(f"__CODE_BLOCK_{idx}__", block)
+    for idx, block in enumerate(fenced_blocks):
+        compressed = compressed.replace(f"__FENCED_BLOCK_{idx}__", block)
 
     orig_tokens = estimate_tokens(original)
     comp_tokens = estimate_tokens(compressed)
@@ -94,3 +110,8 @@ def compress_prompt(text: str) -> dict[str, object]:
         "savedTokens": saved,
         "savedPercent": pct,
     }
+
+
+if __name__ == "__main__":
+    raw = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    sys.stdout.write(json.dumps(compress_prompt(raw), ensure_ascii=False) + "\n")

@@ -3,10 +3,11 @@
 
 Supports:
 - `#improve` (or `PROMPT_ENHANCER_MODE=always`): prompt enhancement via `prompts/meta_prompt.md`
-- `#tokens`: local token compression + savings summary
+- `#tokens`: local token compression + savings summary (disable via `/enhancer-toggle` or `PROMPT_ENHANCER_TOKENS=0`)
 - `#optimize`: code optimization routing (`code-optimizer` agent on Sonnet)
 - `#review`: code & test review routing (`test-reviewer` agent on Sonnet)
 - `#route` (or `PROMPT_ENHANCER_AUTO_ROUTE=1`): Model Modulator routing to Haiku/Sonnet/Opus subagents
+- `PROMPT_ENHANCER_DISABLED=1` or `~/.claude/prompt-enhancer-config.json`: disable all or specific features
 
 Fails open (prints nothing, exits 0) on any error or bypass condition.
 """
@@ -59,6 +60,43 @@ ACKNOWLEDGEMENTS = frozenset(
         "sure",
     }
 )
+
+
+def default_config_path() -> Path:
+    return Path.home() / ".claude" / "prompt-enhancer-config.json"
+
+
+def load_config(config_path: Path | None = None) -> dict[str, bool]:
+    """Load persisted toggle settings with env-var overrides."""
+    cfg = {"enabled": True, "token_optimizer": True, "auto_route": False}
+    target = config_path or default_config_path()
+    if target.exists():
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                for key in cfg:
+                    if isinstance(loaded.get(key), bool):
+                        cfg[key] = loaded[key]
+        except Exception:
+            pass
+
+    if os.environ.get("PROMPT_ENHANCER_DISABLED", "").strip().lower() in {"1", "true", "yes"}:
+        cfg["enabled"] = False
+    if os.environ.get("PROMPT_ENHANCER_TOKENS", "").strip().lower() in {"0", "false", "no"}:
+        cfg["token_optimizer"] = False
+    if os.environ.get("PROMPT_ENHANCER_AUTO_ROUTE", "").strip().lower() in {"1", "true", "yes"}:
+        cfg["auto_route"] = True
+    return cfg
+
+
+def save_config(updates: dict[str, bool], config_path: Path | None = None) -> dict[str, bool]:
+    """Persist toggle changes to ~/.claude/prompt-enhancer-config.json."""
+    target = config_path or default_config_path()
+    cfg = load_config(target)
+    cfg.update({k: bool(v) for k, v in updates.items() if k in cfg})
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    return cfg
 
 
 def is_plain_acknowledgement(text: str) -> bool:
@@ -120,6 +158,7 @@ def build_combined_context(
     mode: str,
     meta_prompt_text: str,
     auto_route: bool = False,
+    token_optimizer_enabled: bool = True,
 ) -> str:
     """Compose additionalContext for enhancement, token compression, review, optimization, and routing."""
     stripped = prompt.strip()
@@ -129,7 +168,7 @@ def build_combined_context(
     sections: list[str] = []
     clean_prompt = strip_control_tags(stripped)
 
-    if TOKENS_TAG_PATTERN.search(stripped) and compress_prompt is not None:
+    if token_optimizer_enabled and TOKENS_TAG_PATTERN.search(stripped) and compress_prompt is not None:
         stats = compress_prompt(clean_prompt)
         sections.append(
             "Token Optimizer analysis:\n"
@@ -180,8 +219,34 @@ def build_combined_context(
     return "\n\n---\n\n".join(sections)
 
 
+def _handle_cli_flag(argv: list[str]) -> int | None:
+    if not argv:
+        return None
+    flag = argv[0]
+    actions = {
+        "--status": lambda: load_config(),
+        "--enable": lambda: save_config({"enabled": True}),
+        "--disable": lambda: save_config({"enabled": False}),
+        "--tokens-on": lambda: save_config({"token_optimizer": True}),
+        "--tokens-off": lambda: save_config({"token_optimizer": False}),
+    }
+    fn = actions.get(flag)
+    if not fn:
+        return None
+    sys.stdout.write(json.dumps(fn()) + "\n")
+    return 0
+
+
 def main() -> int:
     try:
+        cli_code = _handle_cli_flag(sys.argv[1:])
+        if cli_code is not None:
+            return cli_code
+
+        cfg = load_config()
+        if not cfg["enabled"]:
+            return 0
+
         raw_input = sys.stdin.buffer.read().decode("utf-8")
         if not raw_input.strip():
             return 0
@@ -195,11 +260,6 @@ def main() -> int:
             return 0
 
         mode = os.environ.get("PROMPT_ENHANCER_MODE", "tag").strip().lower()
-        auto_route = os.environ.get("PROMPT_ENHANCER_AUTO_ROUTE", "0").strip() in {
-            "1",
-            "true",
-            "yes",
-        }
 
         meta_prompt_path = (
             Path(__file__).resolve().parent.parent / "prompts" / "meta_prompt.md"
@@ -214,7 +274,13 @@ def main() -> int:
         if should_enhance(prompt, mode) and not meta_prompt:
             return 0
 
-        context = build_combined_context(prompt, mode, meta_prompt, auto_route=auto_route)
+        context = build_combined_context(
+            prompt,
+            mode,
+            meta_prompt,
+            auto_route=cfg["auto_route"],
+            token_optimizer_enabled=cfg["token_optimizer"],
+        )
         if not context:
             return 0
 
