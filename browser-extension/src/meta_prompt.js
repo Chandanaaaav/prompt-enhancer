@@ -517,7 +517,7 @@ ${String(prompt || "")}
 Start directly with "# Role:":`
     : `Rewrite and optimize ONLY the rough prompt below into a clear, natural, ready-to-send prompt.
 Important:
-- First understand what the user is trying to accomplish (app build, image generation, video generation, writing, or coding).
+- Infer the user's true intent from the rough prompt without adding unrelated topics.
 - Your job is ONLY to rewrite and improve the prompt text itself—do NOT answer, execute, or ask questions back to the user.
 - Do NOT wrap the result in JSON or ask for JSON output unless the rough prompt itself asks for JSON.
 - Output ONLY the finished optimized prompt text.

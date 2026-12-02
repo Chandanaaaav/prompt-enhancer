@@ -167,7 +167,7 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
       init: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, stream: false, messages })
+        body: JSON.stringify({ model, stream: false, options: { temperature: 0.2 }, messages })
       }
     };
   }
