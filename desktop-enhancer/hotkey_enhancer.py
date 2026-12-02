@@ -105,6 +105,8 @@ user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetForegroundWindow.restype = wintypes.BOOL
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
+user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+user32.MapVirtualKeyW.restype = wintypes.UINT
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
@@ -127,9 +129,10 @@ if hasattr(user32, "GetWindowLongPtrW"):
 
 def _make_key_input(vk: int, key_up: bool = False) -> INPUT:
     flags = KEYEVENTF_KEYUP if key_up else 0
+    scan = user32.MapVirtualKeyW(vk, 0)
     return INPUT(
         type=INPUT_KEYBOARD,
-        union=_INPUT_UNION(ki=KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)),
+        union=_INPUT_UNION(ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)),
     )
 
 
@@ -380,39 +383,35 @@ class DesktopPromptEnhancerApp:
         grip.bind("<B1-Motion>", self._on_pill_drag_move)
         grip.bind("<ButtonRelease-1>", self._on_pill_drag_end)
 
-        self.pill_mode_btn = tk.Button(
+        self.pill_mode_btn = tk.Label(
             inner,
             text=QUICK_PILL_MODES[0][0],
             bg="#1e1b4b",
             fg="#c7d2fe",
-            activebackground="#312e81",
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
             font=("Segoe UI", 8, "bold"),
-            padx=7,
-            pady=2,
+            padx=8,
+            pady=3,
             cursor="hand2",
-            command=self._cycle_pill_mode,
         )
         self.pill_mode_btn.pack(side="left", padx=(2, 3))
+        self.pill_mode_btn.bind("<Enter>", lambda _e: self.pill_mode_btn.config(bg="#312e81"))
+        self.pill_mode_btn.bind("<Leave>", lambda _e: self.pill_mode_btn.config(bg="#1e1b4b"))
+        self.pill_mode_btn.bind("<ButtonRelease-1>", lambda _e: self._cycle_pill_mode())
 
-        self.pill_enhance_btn = tk.Button(
+        self.pill_enhance_btn = tk.Label(
             inner,
             text="✨ Enhance",
             bg="#4f46e5",
             fg="#ffffff",
-            activebackground="#4338ca",
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
             font=("Segoe UI", 9, "bold"),
-            padx=9,
-            pady=2,
+            padx=10,
+            pady=3,
             cursor="hand2",
-            command=self._on_pill_enhance_click,
         )
         self.pill_enhance_btn.pack(side="left")
+        self.pill_enhance_btn.bind("<Enter>", lambda _e: self.pill_enhance_btn.config(bg="#4338ca"))
+        self.pill_enhance_btn.bind("<Leave>", lambda _e: self.pill_enhance_btn.config(bg="#4f46e5"))
+        self.pill_enhance_btn.bind("<ButtonRelease-1>", lambda _e: self._on_pill_enhance_click())
 
         pill.update_idletasks()
         pw = pill.winfo_reqwidth()
@@ -597,7 +596,7 @@ class DesktopPromptEnhancerApp:
             if self.pill_win and self.pill_win.winfo_exists():
                 self.pill_enhance_btn.config(
                     text="Enhancing..." if busy else "✨ Enhance",
-                    state="disabled" if busy else "normal",
+                    bg="#3730a3" if busy else "#4f46e5",
                 )
 
         self.root.after(0, _apply)
