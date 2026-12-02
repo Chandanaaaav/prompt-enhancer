@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "prompt-enhancer-marketplace",
+  "version": "0.2.0",
+  "description": "Prompt optimization, token compression, code optimization, test review, and automatic Haiku/Sonnet/Opus model modulation for Claude Code.",
+  "owner": {
+    "name": "Chandanaaaav"
+  },
+  "plugins": [
+    {
+      "name": "prompt-enhancer",
+      "source": "./prompt-enhancer",
+      "description": "Prompt optimization, token compression, code optimization, test review, and automatic Haiku/Sonnet/Opus model modulation.",
+      "version": "0.2.0"
+    }
+  ]
+}
