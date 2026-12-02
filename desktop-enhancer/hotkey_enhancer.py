@@ -99,8 +99,24 @@ user32.GetClipboardSequenceNumber.argtypes = []
 user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 user32.SendInput.restype = wintypes.UINT
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+GA_ROOT = 2
+
+QUICK_PILL_MODES = [
+    ("Auto", "auto", "general"),
+    ("App", "user", "app_builder"),
+    ("Image", "image", "image_general"),
+    ("Video", "video", "video_single"),
+    ("System", "system", "output_format"),
+]
 
 if hasattr(user32, "GetWindowLongPtrW"):
     user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -165,6 +181,7 @@ class DesktopPromptEnhancerApp:
         self.provider_var = tk.StringVar(value="qwen_ollama")
         self.mode_var = tk.StringVar(value="auto")
         self.template_var = tk.StringVar(value="general")
+        self.show_pill_var = tk.BooleanVar(value=True)
         self.status_var = tk.StringVar(value="Starting global hotkey listener...")
 
         self.hotkey_thread_id = None
@@ -172,8 +189,14 @@ class DesktopPromptEnhancerApp:
         self.busy_lock = threading.Lock()
         self.toast_win = None
         self.toast_hide_job = None
+        self.pill_win = None
+        self.pill_mode_idx = 0
+        self._last_external_hwnd = None
+        self._drag_offset = (0, 0)
 
         self._build_ui()
+        self._build_floating_pill()
+        self._track_foreground()
         self._start_hotkey_thread()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -249,6 +272,12 @@ class DesktopPromptEnhancerApp:
         actions.pack(fill="x", padx=12, pady=(0, 10))
         ttk.Button(actions, text="Enhance Clipboard Now", command=self._enhance_clipboard_manual).pack(side="left")
         ttk.Button(actions, text="Copy Output", command=self._copy_output).pack(side="left", padx=8)
+        ttk.Checkbutton(
+            actions,
+            text="Floating ✨ Pill",
+            variable=self.show_pill_var,
+            command=self._toggle_pill,
+        ).pack(side="left", padx=6)
         ttk.Button(actions, text="Minimize", command=self.root.iconify).pack(side="right")
 
     def _on_mode_change(self, _event=None) -> None:
@@ -293,6 +322,153 @@ class DesktopPromptEnhancerApp:
 
         self._call_on_ui(_write)
 
+    def _apply_noactivate(self, win: tk.Toplevel) -> None:
+        win.update_idletasks()
+        if hasattr(user32, "GetWindowLongPtrW"):
+            hwnd = win.winfo_id()
+            ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+            user32.SetWindowLongPtrW(
+                hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            )
+
+    def _pill_pos_file(self) -> str:
+        folder = os.path.join(
+            os.environ.get("LOCALAPPDATA", self.base_dir), "PromptEnhancer"
+        )
+        os.makedirs(folder, exist_ok=True)
+        return os.path.join(folder, "pill_pos.json")
+
+    def _load_pill_pos(self, pill_w: int, pill_h: int) -> tuple[int, int]:
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        default_pos = (max(20, sw - pill_w - 28), max(20, sh - pill_h - 115))
+        try:
+            data = json.loads(open(self._pill_pos_file(), encoding="utf-8").read())
+            x = max(0, min(sw - pill_w, int(data["x"])))
+            y = max(0, min(sh - pill_h, int(data["y"])))
+            return (x, y)
+        except Exception:
+            return default_pos
+
+    def _save_pill_pos(self, x: int, y: int) -> None:
+        try:
+            with open(self._pill_pos_file(), "w", encoding="utf-8") as fh:
+                json.dump({"x": x, "y": y}, fh)
+        except Exception:
+            pass
+
+    def _build_floating_pill(self) -> None:
+        pill = tk.Toplevel(self.root)
+        pill.overrideredirect(True)
+        pill.attributes("-topmost", True)
+        pill.configure(bg="#4f46e5")
+
+        inner = tk.Frame(pill, bg="#111827", padx=4, pady=3)
+        inner.pack(padx=1, pady=1)
+
+        grip = tk.Label(
+            inner,
+            text="⋮⋮",
+            bg="#111827",
+            fg="#9ca3af",
+            font=("Segoe UI", 9, "bold"),
+            cursor="fleur",
+            padx=4,
+        )
+        grip.pack(side="left")
+        grip.bind("<ButtonPress-1>", self._on_pill_drag_start)
+        grip.bind("<B1-Motion>", self._on_pill_drag_move)
+        grip.bind("<ButtonRelease-1>", self._on_pill_drag_end)
+
+        self.pill_mode_btn = tk.Button(
+            inner,
+            text=QUICK_PILL_MODES[0][0],
+            bg="#1e1b4b",
+            fg="#c7d2fe",
+            activebackground="#312e81",
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 8, "bold"),
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            command=self._cycle_pill_mode,
+        )
+        self.pill_mode_btn.pack(side="left", padx=(2, 3))
+
+        self.pill_enhance_btn = tk.Button(
+            inner,
+            text="✨ Enhance",
+            bg="#4f46e5",
+            fg="#ffffff",
+            activebackground="#4338ca",
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            font=("Segoe UI", 9, "bold"),
+            padx=9,
+            pady=2,
+            cursor="hand2",
+            command=self._on_pill_enhance_click,
+        )
+        self.pill_enhance_btn.pack(side="left")
+
+        pill.update_idletasks()
+        pw = pill.winfo_reqwidth()
+        ph = pill.winfo_reqheight()
+        px, py = self._load_pill_pos(pw, ph)
+        pill.geometry(f"{pw}x{ph}+{px}+{py}")
+        self._apply_noactivate(pill)
+        self.pill_win = pill
+
+    def _toggle_pill(self) -> None:
+        if not self.pill_win:
+            return
+        if self.show_pill_var.get():
+            self.pill_win.deiconify()
+            self._apply_noactivate(self.pill_win)
+        else:
+            self.pill_win.withdraw()
+
+    def _on_pill_drag_start(self, event) -> None:
+        self._drag_offset = (event.x_root - self.pill_win.winfo_x(), event.y_root - self.pill_win.winfo_y())
+
+    def _on_pill_drag_move(self, event) -> None:
+        nx = event.x_root - self._drag_offset[0]
+        ny = event.y_root - self._drag_offset[1]
+        self.pill_win.geometry(f"+{nx}+{ny}")
+
+    def _on_pill_drag_end(self, _event) -> None:
+        self._save_pill_pos(self.pill_win.winfo_x(), self.pill_win.winfo_y())
+
+    def _cycle_pill_mode(self) -> None:
+        self.pill_mode_idx = (self.pill_mode_idx + 1) % len(QUICK_PILL_MODES)
+        label, mode, tpl = QUICK_PILL_MODES[self.pill_mode_idx]
+        self.pill_mode_btn.config(text=label)
+        self.mode_var.set(mode)
+        self._on_mode_change()
+        self.template_var.set(tpl)
+
+    def _track_foreground(self) -> None:
+        try:
+            fg = user32.GetForegroundWindow()
+            if fg:
+                fg_root = user32.GetAncestor(fg, GA_ROOT) or fg
+                own_hwnds = {self.root.winfo_id()}
+                if self.pill_win and self.pill_win.winfo_exists():
+                    own_hwnds.add(self.pill_win.winfo_id())
+                if self.toast_win and self.toast_win.winfo_exists():
+                    own_hwnds.add(self.toast_win.winfo_id())
+                if fg_root not in own_hwnds and fg not in own_hwnds:
+                    self._last_external_hwnd = fg
+        except Exception:
+            pass
+        self.root.after(200, self._track_foreground)
+
+    def _on_pill_enhance_click(self) -> None:
+        threading.Thread(target=self._handle_hotkey, args=(True,), daemon=True).start()
+
     def _show_toast(self, message: str, duration_ms: int = 2400) -> None:
         def _render():
             if self.toast_hide_job is not None:
@@ -315,13 +491,7 @@ class DesktopPromptEnhancerApp:
                 )
                 lbl.pack()
                 win._label = lbl
-                win.update_idletasks()
-                if hasattr(user32, "GetWindowLongPtrW"):
-                    hwnd = win.winfo_id()
-                    ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
-                    user32.SetWindowLongPtrW(
-                        hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-                    )
+                self._apply_noactivate(win)
                 self.toast_win = win
 
             self.toast_win._label.config(text=message)
@@ -426,11 +596,25 @@ class DesktopPromptEnhancerApp:
             raise RuntimeError(proc.stderr.strip() or "Enhancer returned empty output.")
         return json.loads(proc.stdout)
 
-    def _handle_hotkey(self) -> None:
+    def _set_pill_busy(self, busy: bool) -> None:
+        def _apply():
+            if self.pill_win and self.pill_win.winfo_exists():
+                self.pill_enhance_btn.config(
+                    text="Enhancing..." if busy else "✨ Enhance",
+                    state="disabled" if busy else "normal",
+                )
+
+        self.root.after(0, _apply)
+
+    def _handle_hotkey(self, from_pill: bool = False) -> None:
         if not self.busy_lock.acquire(blocking=False):
             return
+        self._set_pill_busy(True)
         try:
             wait_modifiers_released()
+            if from_pill and self._last_external_hwnd:
+                user32.SetForegroundWindow(self._last_external_hwnd)
+                time.sleep(0.06)
             raw_text, prev_clip = self._capture_active_text()
             if not raw_text.strip():
                 self._set_clipboard(prev_clip)
@@ -463,6 +647,7 @@ class DesktopPromptEnhancerApp:
             self._show_toast(f"Error: {exc}")
             self.root.after(0, lambda e=str(exc): self.status_var.set(f"Error: {e}"))
         finally:
+            self._set_pill_busy(False)
             self.busy_lock.release()
 
     def _enhance_clipboard_manual(self) -> None:
