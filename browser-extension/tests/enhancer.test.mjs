@@ -195,6 +195,14 @@ test("auto modality detection, image/video templates, direct text parsing, and i
   assert.equal(directParsed.mode, "ai");
   assert.equal(directParsed.improvedPrompt, "A red fox resting in dappled morning forest light.");
 
+  const mirroredJson = parseEnhancementResponse(
+    JSON.stringify({ optimizedPrompt: "Build a clean todo app with tests." }),
+    "todo",
+    { mode: "user" }
+  );
+  assert.equal(mirroredJson.mode, "ai");
+  assert.equal(mirroredJson.improvedPrompt, "Build a clean todo app with tests.");
+
   const offlineImg = offlineEnhance("a cozy cabin in snow", { mode: "image", template: "image_general" });
   assert.match(offlineImg.improvedPrompt, /directional lighting/i);
 

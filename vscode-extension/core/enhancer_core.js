@@ -295,23 +295,25 @@ export function parseEnhancementResponse(rawText, fallbackPrompt = "", options =
 
   try {
     const parsed = JSON.parse(stripCodeFences(text));
-    if (parsed && typeof parsed.improvedPrompt === "string" && parsed.improvedPrompt.trim()) {
-      return {
-        improvedPrompt: parsed.improvedPrompt.trim(),
-        changes: Array.isArray(parsed.changes) ? parsed.changes.slice(0, 4).map(String) : [],
-        openQuestions: Array.isArray(parsed.openQuestions)
-          ? parsed.openQuestions.slice(0, 3).map(String)
-          : [],
-        mode: "ai"
-      };
-    }
-    if (parsed && typeof parsed.originalPrompt === "string" && parsed.originalPrompt.trim()) {
-      return {
-        improvedPrompt: parsed.originalPrompt.trim(),
-        changes: ["Optimized with AI"],
-        openQuestions: [],
-        mode: "ai"
-      };
+    if (parsed && typeof parsed === "object") {
+      const candidate =
+        parsed.improvedPrompt ??
+        parsed.optimizedPrompt ??
+        parsed.refinedPrompt ??
+        parsed.prompt ??
+        parsed.originalPrompt;
+      if (typeof candidate === "string" && candidate.trim()) {
+        return {
+          improvedPrompt: cleanDirectPromptText(candidate),
+          changes: Array.isArray(parsed.changes)
+            ? parsed.changes.slice(0, 4).map(String)
+            : ["Optimized with AI"],
+          openQuestions: Array.isArray(parsed.openQuestions)
+            ? parsed.openQuestions.slice(0, 3).map(String)
+            : [],
+          mode: "ai"
+        };
+      }
     }
   } catch {
     // Direct-output mode (prompt-optimizer style) returns plain prompt text directly.

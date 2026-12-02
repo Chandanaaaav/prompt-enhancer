@@ -43,9 +43,10 @@ class TestDesktopEnhancer(unittest.TestCase):
                 mock.patch.object(h.user32, "GetClipboardSequenceNumber", side_effect=lambda: next(seqs, 11)),
                 mock.patch.object(h.time, "sleep"),
             ):
-                text, prev = app._capture_active_text()
+                text, prev, used_select_all = app._capture_active_text()
                 self.assertEqual(text, "captured prompt")
                 self.assertEqual(prev, "prev")
+                self.assertTrue(used_select_all)
                 chords = [call.args for call in mock_chord.call_args_list]
                 self.assertIn((h.VK_CONTROL, h.VK_A), chords)
                 self.assertIn((h.VK_CONTROL, h.VK_C), chords)

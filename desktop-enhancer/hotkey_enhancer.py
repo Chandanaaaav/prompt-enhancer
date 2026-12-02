@@ -565,9 +565,10 @@ class DesktopPromptEnhancerApp:
 
         user32.UnregisterHotKey(None, HOTKEY_ID)
 
-    def _capture_active_text(self) -> tuple[str, str]:
+    def _capture_active_text(self) -> tuple[str, str, bool]:
         prev_clip = self._get_clipboard()
         seq_before = user32.GetClipboardSequenceNumber()
+        used_select_all = False
 
         send_chord(VK_CONTROL, VK_C)
         for _ in range(12):
@@ -576,6 +577,7 @@ class DesktopPromptEnhancerApp:
                 break
 
         if user32.GetClipboardSequenceNumber() == seq_before:
+            used_select_all = True
             send_chord(VK_CONTROL, VK_A)
             time.sleep(0.08)
             send_chord(VK_CONTROL, VK_C)
@@ -585,9 +587,9 @@ class DesktopPromptEnhancerApp:
                     break
 
         if user32.GetClipboardSequenceNumber() == seq_before:
-            return "", prev_clip
+            return "", prev_clip, used_select_all
 
-        return self._get_clipboard(), prev_clip
+        return self._get_clipboard(), prev_clip, used_select_all
 
     def _run_enhance_cli(self, raw_prompt: str) -> dict:
         cmd = [
@@ -649,7 +651,7 @@ class DesktopPromptEnhancerApp:
                 if not cur_fg or cur_fg in own or cur_root in own:
                     user32.SetForegroundWindow(self._last_external_hwnd)
                     time.sleep(0.08)
-            raw_text, prev_clip = self._capture_active_text()
+            raw_text, prev_clip, used_select_all = self._capture_active_text()
             if not raw_text.strip():
                 self._set_clipboard(prev_clip)
                 self._show_toast("Click inside the prompt box first, then click ✨ Enhance")
@@ -669,6 +671,9 @@ class DesktopPromptEnhancerApp:
 
             self._set_clipboard(improved)
             time.sleep(0.04)
+            if used_select_all:
+                send_chord(VK_CONTROL, VK_A)
+                time.sleep(0.05)
             send_chord(VK_CONTROL, VK_V)
 
             used_fallback = bool(result.get("usedFallback"))
