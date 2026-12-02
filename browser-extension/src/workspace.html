@@ -113,6 +113,9 @@
           <div class="card-head">
             <h2>Optimization Workspace</h2>
             <div class="btn-group">
+              <button id="wsRateGoodBtn" class="btn secondary" type="button" disabled>👍 Good</button>
+              <button id="wsRateBadBtn" class="btn secondary" type="button" disabled>👎 Bad</button>
+              <button id="wsSaveEditBtn" class="btn secondary" type="button" disabled>💾 Save Edit</button>
               <button id="wsIterateBtn" class="btn secondary" type="button" disabled>↻ Refine Further</button>
               <button id="wsCopyBtn" class="btn secondary" type="button" disabled>Copy</button>
             </div>
@@ -170,6 +173,20 @@
             <button id="wsClearHistoryBtn" class="btn secondary" type="button">Clear</button>
           </div>
           <div id="wsHistoryList" class="history-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Training Dataset &amp; Self-Learning</h2>
+            <button id="wsClearTrainBtn" class="btn secondary" type="button">Clear</button>
+          </div>
+          <div id="wsTrainStats" class="status">0 saved examples • 0 👍 positive • 0 DPO pairs</div>
+          <div class="btn-group" style="margin-top:8px;flex-wrap:wrap">
+            <button id="wsExportSftBtn" class="btn primary" type="button">Export SFT (.jsonl)</button>
+            <button id="wsExportDpoBtn" class="btn secondary" type="button">Export DPO (.jsonl)</button>
+            <button id="wsContributeBtn" class="btn secondary" type="button" disabled>Contribute Example</button>
+          </div>
+          <div id="wsTrainStatus" class="status"></div>
         </div>
       </section>
     </main>

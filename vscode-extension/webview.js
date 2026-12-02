@@ -28,6 +28,9 @@
     analysisIssues: document.getElementById("analysisIssues"),
     resultBox: document.getElementById("resultBox"),
     improvedPrompt: document.getElementById("improvedPrompt"),
+    rateGoodBtn: document.getElementById("rateGoodBtn"),
+    rateBadBtn: document.getElementById("rateBadBtn"),
+    saveEditBtn: document.getElementById("saveEditBtn"),
     iterateBtn: document.getElementById("iterateBtn"),
     insertBtn: document.getElementById("insertBtn"),
     copyBtn: document.getElementById("copyBtn"),
@@ -46,8 +49,20 @@
     outputA: document.getElementById("outputA"),
     outputB: document.getElementById("outputB"),
     historyList: document.getElementById("historyList"),
-    clearHistoryBtn: document.getElementById("clearHistoryBtn")
+    clearHistoryBtn: document.getElementById("clearHistoryBtn"),
+    trainStats: document.getElementById("trainStats"),
+    trainStatus: document.getElementById("trainStatus"),
+    exportSftBtn: document.getElementById("exportSftBtn"),
+    exportDpoBtn: document.getElementById("exportDpoBtn"),
+    clearTrainBtn: document.getElementById("clearTrainBtn")
   };
+
+  let currentExampleId = "";
+
+  function updateTrainStats(stats) {
+    if (!stats || !els.trainStats) return;
+    els.trainStats.textContent = `${stats.total} saved examples • ${stats.positive} 👍 positive • ${stats.dpoPairs} DPO pairs`;
+  }
 
   function setStatus(target, text, isError = false) {
     if (!target) return;
@@ -238,6 +253,47 @@
     vscode.postMessage({ type: "CLEAR_HISTORY" });
   });
 
+  els.rateGoodBtn?.addEventListener("click", () => {
+    if (!currentExampleId) return;
+    vscode.postMessage({
+      type: "RATE_TRAINING",
+      exampleId: currentExampleId,
+      rating: "good",
+      finalPrompt: els.improvedPrompt.value
+    });
+  });
+
+  els.rateBadBtn?.addEventListener("click", () => {
+    if (!currentExampleId) return;
+    vscode.postMessage({
+      type: "RATE_TRAINING",
+      exampleId: currentExampleId,
+      rating: "bad"
+    });
+  });
+
+  els.saveEditBtn?.addEventListener("click", () => {
+    if (!currentExampleId) return;
+    vscode.postMessage({
+      type: "RATE_TRAINING",
+      exampleId: currentExampleId,
+      rating: "edited",
+      finalPrompt: els.improvedPrompt.value
+    });
+  });
+
+  els.exportSftBtn?.addEventListener("click", () => {
+    vscode.postMessage({ type: "EXPORT_TRAINING", format: "sft" });
+  });
+
+  els.exportDpoBtn?.addEventListener("click", () => {
+    vscode.postMessage({ type: "EXPORT_TRAINING", format: "dpo" });
+  });
+
+  els.clearTrainBtn?.addEventListener("click", () => {
+    vscode.postMessage({ type: "CLEAR_TRAINING" });
+  });
+
   window.addEventListener("message", (event) => {
     const msg = event.data;
     if (!msg || !msg.type) return;
@@ -272,6 +328,7 @@
       els.apiKeyInput.value = state.settings.apiKey || "";
       updateProviderFields(els.providerSelect.value, false);
       renderHistory(msg.history || []);
+      updateTrainStats(msg.trainingStats);
     } else if (msg.type === "PULLED_EDITOR") {
       if (msg.text) {
         els.roughPrompt.value = msg.text;
@@ -304,10 +361,15 @@
       if (!msg.ok) return setStatus(els.statusMsg, msg.error || "Optimization failed.", true);
       const res = msg.result;
       els.improvedPrompt.value = res.improvedPrompt || "";
+      currentExampleId = res.exampleId || "";
       els.resultBox.classList.remove("hidden");
-      els.copyBtn.disabled = !els.improvedPrompt.value;
-      els.iterateBtn.disabled = !els.improvedPrompt.value;
-      els.insertBtn.disabled = !els.improvedPrompt.value;
+      const hasOut = Boolean(els.improvedPrompt.value);
+      [els.copyBtn, els.iterateBtn, els.insertBtn].forEach((b) => {
+        if (b) b.disabled = !hasOut;
+      });
+      [els.rateGoodBtn, els.rateBadBtn, els.saveEditBtn].forEach((b) => {
+        if (b) b.disabled = !hasOut || !currentExampleId;
+      });
       els.changesList.innerHTML = "";
       (res.changes || []).forEach((c) => {
         const li = document.createElement("li");
@@ -315,6 +377,7 @@
         els.changesList.appendChild(li);
       });
       if (msg.history) renderHistory(msg.history);
+      updateTrainStats(msg.trainingStats);
       setStatus(
         els.statusMsg,
         res.mode === "offline"
@@ -340,6 +403,9 @@
       setStatus(els.statusMsg, msg.text || "", Boolean(msg.isError));
     } else if (msg.type === "HISTORY_UPDATED") {
       renderHistory(msg.history || []);
+    } else if (msg.type === "TRAINING_UPDATED") {
+      updateTrainStats(msg.trainingStats);
+      setStatus(els.trainStatus, msg.note || "");
     }
   });
 

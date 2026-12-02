@@ -164,7 +164,7 @@
     bar.style.left = `${left}px`;
   }
 
-  function showToast({ title, body, canUndo = false, isError = false }) {
+  function showToast({ title, body, canUndo = false, isError = false, exampleId = "" }) {
     ensureMounted();
     toast.innerHTML = "";
     toast.className = isError ? "pe-error" : "";
@@ -177,6 +177,34 @@
 
     const actions = document.createElement("div");
     actions.className = "pe-toast-actions";
+    if (exampleId) {
+      const rateGood = document.createElement("button");
+      rateGood.type = "button";
+      rateGood.textContent = "👍";
+      rateGood.title = "Save as good training example";
+      rateGood.addEventListener("click", () => {
+        chrome.runtime
+          .sendMessage({ type: "RATE_TRAINING_EXAMPLE", exampleId, rating: "good" })
+          .catch(() => {});
+        rateGood.textContent = "👍 Saved";
+        rateGood.disabled = true;
+      });
+      actions.appendChild(rateGood);
+
+      const rateBad = document.createElement("button");
+      rateBad.type = "button";
+      rateBad.textContent = "👎";
+      rateBad.title = "Mark as needs improvement";
+      rateBad.addEventListener("click", () => {
+        chrome.runtime
+          .sendMessage({ type: "RATE_TRAINING_EXAMPLE", exampleId, rating: "bad" })
+          .catch(() => {});
+        rateBad.textContent = "👎 Noted";
+        rateBad.disabled = true;
+      });
+      actions.appendChild(rateBad);
+    }
+
     if (canUndo && lastOriginal) {
       const undoBtn = document.createElement("button");
       undoBtn.type = "button";
@@ -184,6 +212,11 @@
       undoBtn.addEventListener("click", () => {
         if (lastOriginal?.el?.isConnected) {
           setPromptText(lastOriginal.el, lastOriginal.text);
+        }
+        if (exampleId) {
+          chrome.runtime
+            .sendMessage({ type: "RATE_TRAINING_EXAMPLE", exampleId, rating: "bad" })
+            .catch(() => {});
         }
         toast.style.display = "none";
       });
@@ -247,7 +280,7 @@
         throw new Error(response?.error || "Could not enhance prompt.");
       }
 
-      const { improvedPrompt, changes, openQuestions, mode } = response.result;
+      const { improvedPrompt, changes, openQuestions, mode, exampleId } = response.result;
       if (el) {
         lastOriginal = { el, text: rawText };
         setPromptText(el, improvedPrompt);
@@ -267,7 +300,8 @@
         body:
           summaryParts.join("\n") ||
           (el ? "Prompt updated in box." : "Copied improved prompt to clipboard."),
-        canUndo: Boolean(el)
+        canUndo: Boolean(el),
+        exampleId: exampleId || ""
       });
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : "Enhancement failed.";

@@ -6,6 +6,7 @@ const vscode = require("vscode");
 const SETTINGS_KEY = "promptEnhancer.settings";
 const SECRET_API_KEY = "promptEnhancer.apiKey";
 const HISTORY_KEY = "promptEnhancer.history";
+const TRAINING_KEY = "promptEnhancer.training";
 const MAX_HISTORY = 20;
 
 let coreModulesPromise = null;
@@ -15,11 +16,13 @@ function loadCore() {
     coreModulesPromise = Promise.all([
       import(pathToFileURL(path.join(__dirname, "core", "meta_prompt.js")).href),
       import(pathToFileURL(path.join(__dirname, "core", "providers.js")).href),
-      import(pathToFileURL(path.join(__dirname, "core", "enhancer_core.js")).href)
-    ]).then(([metaPrompt, providers, enhancerCore]) => ({
+      import(pathToFileURL(path.join(__dirname, "core", "enhancer_core.js")).href),
+      import(pathToFileURL(path.join(__dirname, "core", "training_data.js")).href)
+    ]).then(([metaPrompt, providers, enhancerCore, trainingData]) => ({
       metaPrompt,
       providers,
-      enhancerCore
+      enhancerCore,
+      trainingData
     }));
   }
   return coreModulesPromise;
@@ -67,24 +70,47 @@ async function appendHistory(context, entry) {
 }
 
 async function enhanceSmart(context, rawPrompt, overrides = {}) {
-  const { providers, enhancerCore } = await loadCore();
+  const { providers, enhancerCore, trainingData } = await loadCore();
   const settings = await getSettings(context);
+  const trainingList = context.globalState.get(TRAINING_KEY, []);
+  const reqMode = overrides.mode || settings.mode || "auto";
+  const reqTpl = overrides.template || settings.template || "general";
+  const fewShotExamples = trainingData.selectFewShotExamples(trainingList, {
+    mode: reqMode === "auto" ? "user" : reqMode,
+    template: reqTpl
+  });
   const options = {
-    mode: overrides.mode || settings.mode || "auto",
-    template: overrides.template || settings.template || "general"
+    mode: reqMode,
+    template: reqTpl,
+    fewShotExamples
   };
 
   try {
     const result = await providers.enhanceWithSettings(rawPrompt, settings, options);
-    const history = result?.improvedPrompt
-      ? await appendHistory(context, {
-          original: String(rawPrompt || "").trim(),
-          improved: result.improvedPrompt,
-          mode: options.mode,
-          template: options.template,
-          provider: settings.provider
-        })
-      : context.globalState.get(HISTORY_KEY, []);
+    let history = context.globalState.get(HISTORY_KEY, []);
+    if (result?.improvedPrompt) {
+      history = await appendHistory(context, {
+        original: String(rawPrompt || "").trim(),
+        improved: result.improvedPrompt,
+        mode: result.effectiveMode || options.mode,
+        template: result.effectiveTemplate || options.template,
+        provider: settings.provider
+      });
+      const ex = trainingData.createTrainingExample({
+        originalPrompt: rawPrompt,
+        improvedPrompt: result.improvedPrompt,
+        systemPrompt: result.systemPrompt || "",
+        mode: result.effectiveMode || options.mode,
+        template: result.effectiveTemplate || options.template,
+        provider: settings.provider,
+        rating: "accepted"
+      });
+      await context.globalState.update(
+        TRAINING_KEY,
+        trainingData.upsertTrainingExample(trainingList, ex)
+      );
+      result.exampleId = ex.id;
+    }
     return { result, history, usedFallback: false };
   } catch (err) {
     if (settings.provider !== "offline") {
@@ -100,19 +126,21 @@ async function enhanceSmart(context, rawPrompt, overrides = {}) {
 }
 
 async function buildStatePayload(context) {
-  const { metaPrompt, providers } = await loadCore();
+  const { metaPrompt, providers, trainingData } = await loadCore();
   const settings = await getSettings(context);
   const templatesByMode = {};
   Object.keys(metaPrompt.PROMPT_MODES).forEach((mode) => {
     templatesByMode[mode] = metaPrompt.getTemplatesForMode(mode);
   });
+  const trainingList = context.globalState.get(TRAINING_KEY, []);
   return {
     type: "STATE",
     modes: metaPrompt.PROMPT_MODES,
     templatesByMode,
     providerDefaults: providers.PROVIDER_DEFAULTS,
     settings,
-    history: context.globalState.get(HISTORY_KEY, [])
+    history: context.globalState.get(HISTORY_KEY, []),
+    trainingStats: trainingData.summarizeTrainingStats(trainingList)
   };
 }
 
@@ -182,6 +210,9 @@ function buildWebviewHtml(webview, extensionUri, { isStudio = false } = {}) {
           <label for="improvedPrompt">Optimized Prompt</label>
           <textarea id="improvedPrompt" rows="7"></textarea>
           <div class="row">
+            <button id="rateGoodBtn" class="btn" type="button" disabled>👍 Good</button>
+            <button id="rateBadBtn" class="btn" type="button" disabled>👎 Bad</button>
+            <button id="saveEditBtn" class="btn" type="button" disabled>💾 Save Edit</button>
             <button id="iterateBtn" class="btn" type="button" disabled>↻ Refine Further</button>
             <button id="insertBtn" class="btn" type="button" disabled>Insert in Editor</button>
             <button id="copyBtn" class="btn primary" type="button" disabled>Copy</button>
@@ -217,6 +248,19 @@ function buildWebviewHtml(webview, extensionUri, { isStudio = false } = {}) {
           </div>
           <div id="historyList"></div>
         </div>
+
+        <div class="card">
+          <div class="header" style="margin-bottom:6px">
+            <strong>Training Dataset &amp; Self-Learning</strong>
+            <button id="clearTrainBtn" class="btn" type="button">Clear</button>
+          </div>
+          <div id="trainStats" class="status">0 saved examples • 0 👍 positive • 0 DPO pairs</div>
+          <div class="row">
+            <button id="exportSftBtn" class="btn primary" type="button">Export SFT (.jsonl)</button>
+            <button id="exportDpoBtn" class="btn" type="button">Export DPO (.jsonl)</button>
+          </div>
+          <div id="trainStatus" class="status"></div>
+        </div>
       </div>`
           : ""
       }
@@ -250,7 +294,7 @@ function buildWebviewHtml(webview, extensionUri, { isStudio = false } = {}) {
 function attachWebviewBridge(webview, context, openStudioFn) {
   webview.onDidReceiveMessage(async (msg) => {
     if (!msg || !msg.type) return;
-    const { providers } = await loadCore();
+    const { providers, trainingData } = await loadCore();
 
     if (msg.type === "READY") {
       webview.postMessage(await buildStatePayload(context));
@@ -290,7 +334,16 @@ function attachWebviewBridge(webview, context, openStudioFn) {
           mode: msg.mode,
           template: msg.template
         });
-        webview.postMessage({ type: "ENHANCE_RESULT", ok: true, result, history });
+        const trainingStats = trainingData.summarizeTrainingStats(
+          context.globalState.get(TRAINING_KEY, [])
+        );
+        webview.postMessage({
+          type: "ENHANCE_RESULT",
+          ok: true,
+          result,
+          history,
+          trainingStats
+        });
       } catch (err) {
         webview.postMessage({ type: "ENHANCE_RESULT", ok: false, error: err.message });
       }
@@ -361,6 +414,63 @@ function attachWebviewBridge(webview, context, openStudioFn) {
     } else if (msg.type === "CLEAR_HISTORY") {
       await context.globalState.update(HISTORY_KEY, []);
       webview.postMessage({ type: "HISTORY_UPDATED", history: [] });
+    } else if (msg.type === "RATE_TRAINING") {
+      const list = context.globalState.get(TRAINING_KEY, []);
+      const existing = list.find((item) => item.id === msg.exampleId);
+      let updated = list;
+      if (existing) {
+        const nextRating =
+          msg.finalPrompt &&
+          msg.finalPrompt.trim() &&
+          msg.finalPrompt.trim() !== existing.improvedPrompt
+            ? "edited"
+            : msg.rating || existing.rating;
+        updated = trainingData.upsertTrainingExample(list, {
+          ...existing,
+          rating: nextRating,
+          finalPrompt: (msg.finalPrompt || existing.finalPrompt || existing.improvedPrompt).trim()
+        });
+        await context.globalState.update(TRAINING_KEY, updated);
+      }
+      webview.postMessage({
+        type: "TRAINING_UPDATED",
+        trainingStats: trainingData.summarizeTrainingStats(updated),
+        note: "Saved feedback for self-learning & training!"
+      });
+    } else if (msg.type === "CLEAR_TRAINING") {
+      await context.globalState.update(TRAINING_KEY, []);
+      webview.postMessage({
+        type: "TRAINING_UPDATED",
+        trainingStats: trainingData.summarizeTrainingStats([]),
+        note: "Cleared training data."
+      });
+    } else if (msg.type === "EXPORT_TRAINING") {
+      const list = context.globalState.get(TRAINING_KEY, []);
+      const format = msg.format === "dpo" ? "dpo" : "sft";
+      const content = format === "dpo" ? trainingData.toDpoJsonl(list) : trainingData.toSftJsonl(list);
+      if (!content) {
+        webview.postMessage({
+          type: "TRAINING_UPDATED",
+          trainingStats: trainingData.summarizeTrainingStats(list),
+          note:
+            format === "dpo"
+              ? "No edited DPO pairs yet (edit output and click 💾 Save Edit)."
+              : "No approved training examples yet."
+        });
+        return;
+      }
+      const uri = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file(`prompt-enhancer-${format}.jsonl`),
+        filters: { JSONL: ["jsonl"] }
+      });
+      if (uri) {
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
+        webview.postMessage({
+          type: "TRAINING_UPDATED",
+          trainingStats: trainingData.summarizeTrainingStats(list),
+          note: `Exported ${uri.fsPath}`
+        });
+      }
     }
   });
 }

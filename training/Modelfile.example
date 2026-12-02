@@ -1,0 +1,15 @@
+# Example Ollama Modelfile for your trained Prompt Enhancer model.
+# After exporting your merged model to GGUF (or referencing qwen2.5:3b + ADAPTER), run:
+#   ollama create prompt-enhancer-qwen -f Modelfile
+
+FROM ./qwen-prompt-enhancer-q4_k_m.gguf
+# Or fine-tune behavior immediately using a LoRA GGUF adapter on top of qwen2.5:3b:
+# FROM qwen2.5:3b
+# ADAPTER ./qwen-prompt-enhancer-lora.gguf
+
+PARAMETER temperature 0.3
+PARAMETER top_p 0.9
+
+SYSTEM """
+You are Prompt Enhancer Universal. First infer the user's underlying goal (app build, coding, image generation, video generation, writing, or system prompt), then output ONLY the finished optimized prompt text without commentary or questions back to the user.
+"""

@@ -5,10 +5,28 @@ import {
   iterateWithSettings,
   runPromptWithSettings
 } from "./providers.js";
+import {
+  createTrainingExample,
+  selectFewShotExamples,
+  summarizeTrainingStats,
+  toDpoJsonl,
+  toSftJsonl,
+  upsertTrainingExample
+} from "./training_data.js";
 
 const CONTEXT_MENU_ID = "prompt-enhancer-selection";
 const HISTORY_KEY = "promptHistory";
+const TRAINING_KEY = "trainingExamples";
 const MAX_HISTORY = 20;
+
+async function getTrainingList() {
+  const data = await chrome.storage.local.get({ [TRAINING_KEY]: [] });
+  return Array.isArray(data[TRAINING_KEY]) ? data[TRAINING_KEY] : [];
+}
+
+async function saveTrainingList(list) {
+  await chrome.storage.local.set({ [TRAINING_KEY]: list });
+}
 
 async function getSettings() {
   const stored = await chrome.storage.local.get(DEFAULT_SETTINGS);
@@ -51,12 +69,69 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const type = message?.type;
-  if (!["ENHANCE_PROMPT", "ITERATE_PROMPT", "ANALYZE_PROMPT", "AB_TEST_PROMPTS"].includes(type)) {
+  const handled = [
+    "ENHANCE_PROMPT",
+    "ITERATE_PROMPT",
+    "ANALYZE_PROMPT",
+    "AB_TEST_PROMPTS",
+    "RATE_TRAINING_EXAMPLE",
+    "GET_TRAINING_DATA",
+    "EXPORT_TRAINING_DATA",
+    "CLEAR_TRAINING_DATA"
+  ];
+  if (!handled.includes(type)) {
     return false;
   }
 
   (async () => {
     try {
+      if (type === "GET_TRAINING_DATA") {
+        const list = await getTrainingList();
+        sendResponse({ ok: true, stats: summarizeTrainingStats(list) });
+        return;
+      }
+
+      if (type === "CLEAR_TRAINING_DATA") {
+        await saveTrainingList([]);
+        sendResponse({ ok: true, stats: summarizeTrainingStats([]) });
+        return;
+      }
+
+      if (type === "EXPORT_TRAINING_DATA") {
+        const list = await getTrainingList();
+        const format = message.format === "dpo" ? "dpo" : "sft";
+        const jsonl = format === "dpo" ? toDpoJsonl(list) : toSftJsonl(list);
+        sendResponse({
+          ok: true,
+          format,
+          jsonl,
+          stats: summarizeTrainingStats(list)
+        });
+        return;
+      }
+
+      if (type === "RATE_TRAINING_EXAMPLE") {
+        const list = await getTrainingList();
+        const existing = list.find((item) => item.id === message.exampleId);
+        let updated = list;
+        if (existing) {
+          const nextRating =
+            message.finalPrompt &&
+            message.finalPrompt.trim() &&
+            message.finalPrompt.trim() !== existing.improvedPrompt
+              ? "edited"
+              : message.rating || existing.rating;
+          updated = upsertTrainingExample(list, {
+            ...existing,
+            rating: nextRating,
+            finalPrompt: (message.finalPrompt || existing.finalPrompt || existing.improvedPrompt).trim()
+          });
+          await saveTrainingList(updated);
+        }
+        sendResponse({ ok: true, stats: summarizeTrainingStats(updated) });
+        return;
+      }
+
       const settings = await getSettings();
       const options = {
         mode: message.mode || settings.mode || "auto",
@@ -65,15 +140,34 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       };
 
       if (type === "ENHANCE_PROMPT") {
-        const result = await enhanceWithSettings(message.prompt || "", settings, options);
+        const trainingList = await getTrainingList();
+        const fewShotExamples = selectFewShotExamples(trainingList, {
+          mode: options.mode === "auto" ? "user" : options.mode,
+          template: options.template
+        });
+        const result = await enhanceWithSettings(message.prompt || "", settings, {
+          ...options,
+          fewShotExamples
+        });
         if (result?.improvedPrompt) {
           await appendHistory({
             original: String(message.prompt || "").trim(),
             improved: result.improvedPrompt,
-            mode: options.mode,
-            template: options.template,
+            mode: result.effectiveMode || options.mode,
+            template: result.effectiveTemplate || options.template,
             provider: settings.provider
           });
+          const ex = createTrainingExample({
+            originalPrompt: message.prompt || "",
+            improvedPrompt: result.improvedPrompt,
+            systemPrompt: result.systemPrompt || "",
+            mode: result.effectiveMode || options.mode,
+            template: result.effectiveTemplate || options.template,
+            provider: settings.provider,
+            rating: "accepted"
+          });
+          await saveTrainingList(upsertTrainingExample(trainingList, ex));
+          result.exampleId = ex.id;
         }
         sendResponse({ ok: true, result });
         return;

@@ -488,10 +488,21 @@ export function buildSystemPrompt({ mode = "user", template = "general" } = {}) 
  */
 export function buildOptimizationMessages(prompt, options = {}) {
   const { effectiveMode, effectiveTemplate } = resolveModeAndTemplate(prompt, options);
-  const systemPrompt = buildSystemPrompt({
+  let systemPrompt = buildSystemPrompt({
     mode: effectiveMode,
     template: effectiveTemplate
   });
+
+  const examples = Array.isArray(options?.fewShotExamples) ? options.fewShotExamples.slice(0, 2) : [];
+  if (examples.length > 0) {
+    const formatted = examples
+      .map(
+        (ex, idx) =>
+          `User-Approved Example ${idx + 1}:\n- Input: ${ex.originalPrompt}\n- Approved Output: ${ex.finalPrompt || ex.improvedPrompt}`
+      )
+      .join("\n");
+    systemPrompt = `${systemPrompt}\n\nMatch the quality and style of these user-approved examples:\n${formatted}`;
+  }
 
   const isStructuredSystem =
     effectiveMode === "system" || effectiveTemplate === "output_format";

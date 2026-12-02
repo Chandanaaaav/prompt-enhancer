@@ -15,7 +15,19 @@ import {
   iterateWithSettings,
   runPromptWithSettings
 } from "../src/providers.js";
-import { detectPromptModality, resolveModeAndTemplate } from "../src/meta_prompt.js";
+import {
+  buildOptimizationMessages,
+  detectPromptModality,
+  resolveModeAndTemplate
+} from "../src/meta_prompt.js";
+import {
+  createTrainingExample,
+  selectFewShotExamples,
+  summarizeTrainingStats,
+  toDpoJsonl,
+  toSftJsonl,
+  upsertTrainingExample
+} from "../src/training_data.js";
 
 test("stripImproveTag removes #improve case-insensitively without breaking #improvement", () => {
   assert.equal(stripImproveTag("refactor auth #improve"), "refactor auth");
@@ -206,4 +218,51 @@ test("auto modality detection, image/video templates, direct text parsing, and i
     })
   );
   assert.match(iterated.improvedPrompt, /golden hour/i);
+});
+
+test("training_data collects feedback, injects few-shot examples, and exports SFT/DPO JSONL", () => {
+  let list = [];
+  const ex1 = createTrainingExample({
+    id: "ex-1",
+    originalPrompt: "build todo app",
+    improvedPrompt: "Build a todo app.",
+    finalPrompt: "Build a clean todo app with persistence and tests.",
+    systemPrompt: "sys",
+    mode: "user",
+    template: "app_builder",
+    rating: "edited"
+  });
+  const ex2 = createTrainingExample({
+    id: "ex-2",
+    originalPrompt: "bad input",
+    improvedPrompt: "bad output",
+    mode: "user",
+    template: "general",
+    rating: "bad"
+  });
+  list = upsertTrainingExample(list, ex1);
+  list = upsertTrainingExample(list, ex2);
+
+  const stats = summarizeTrainingStats(list);
+  assert.equal(stats.total, 2);
+  assert.equal(stats.edited, 1);
+  assert.equal(stats.negative, 1);
+  assert.equal(stats.dpoPairs, 1);
+
+  const fewShot = selectFewShotExamples(list, { mode: "user", template: "app_builder" });
+  assert.equal(fewShot.length, 1);
+  const msgs = buildOptimizationMessages("build notes app", {
+    mode: "user",
+    template: "app_builder",
+    fewShotExamples: fewShot
+  });
+  assert.match(msgs.systemPrompt, /User-Approved Example 1/);
+
+  const sft = toSftJsonl(list);
+  assert.match(sft, /Build a clean todo app with persistence and tests/);
+  assert.doesNotMatch(sft, /bad output/);
+
+  const dpo = toDpoJsonl(list);
+  assert.match(dpo, /"chosen":"Build a clean todo app with persistence and tests\."/);
+  assert.match(dpo, /"rejected":"Build a todo app\."/);
 });

@@ -7,9 +7,10 @@ Turn rough prompts into clear, structured prompts across **every AI tool**—com
 | Tool | Folder | What it does |
 |---|---|---|
 | **Chrome / Edge Extension** | [`browser-extension/`](./browser-extension) | Floating `Auto \| ✨ Enhance` pill + `Alt+E` in ChatGPT, Claude, Gemini, Midjourney, Sora, Runway, or any web box + Studio & A/B testing |
-| **VS Code Extension** | [`vscode-extension/`](./vscode-extension) | Sidebar panel, Studio tab, `Ctrl+Alt+E` in editors, `Ctrl+Alt+Shift+E` on clipboard, and `@enhancer` Chat participant |
+| **VS Code / Antigravity Extension** | [`vscode-extension/`](./vscode-extension) | Sidebar panel, Studio tab, `Ctrl+Alt+E` in editors, `Ctrl+Alt+Shift+E` on clipboard, and `@enhancer` Chat participant |
 | **Claude Code Plugin** | [`prompt-enhancer/`](./prompt-enhancer) | `/enhance`, `/token-optimize`, `/optimize-code`, `/test-review`, `/modulate`, plus `#improve` / `#tokens` / `#optimize` / `#review` / `#route` hooks |
 | **Windows Global Hotkey** | [`desktop-enhancer/`](./desktop-enhancer) | System-wide `Ctrl+Alt+E` enhancer for any desktop app (Cursor, Antigravity, ChatGPT/Claude Desktop, terminals, Notepad) |
+| **Training & Self-Learning** | [`training/`](./training) | `👍` / `👎` / edited-output dataset capture, automatic local few-shot learning, SFT/DPO `.jsonl` export, and Qwen LoRA fine-tuning |
 
 ---
 
@@ -24,12 +25,13 @@ Turn rough prompts into clear, structured prompts across **every AI tool**—com
    - **Qwen — Local Ollama (`$0`)**: install [Ollama](https://ollama.com), run `ollama pull qwen2.5:3b`, set `OLLAMA_ORIGINS=*`, and restart Ollama, or
    - **Cloud API**: paste your own OpenRouter / Groq / Gemini / OpenAI / Anthropic key.
 
-### 2. VS Code Extension
+### 2. VS Code / Antigravity IDE Extension
 - Install the packaged `.vsix`:
   ```bash
   code --install-extension vscode-extension/prompt-enhancer-universal-0.1.0.vsix
+  antigravity-ide --install-extension vscode-extension/prompt-enhancer-universal-0.1.0.vsix
   ```
-  *(Or in VS Code: **Extensions → `⋯` → Install from VSIX...**)*
+  *(Or in VS Code / Antigravity IDE: **Extensions → `⋯` → Install from VSIX...**)*
 
 ### 3. Claude Code Plugin
 ```text

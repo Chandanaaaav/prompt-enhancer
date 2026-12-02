@@ -29,6 +29,9 @@ const wsIssuesList = document.getElementById("wsIssuesList");
 const wsSuggestionsList = document.getElementById("wsSuggestionsList");
 
 const wsOptimized = document.getElementById("wsOptimized");
+const wsRateGoodBtn = document.getElementById("wsRateGoodBtn");
+const wsRateBadBtn = document.getElementById("wsRateBadBtn");
+const wsSaveEditBtn = document.getElementById("wsSaveEditBtn");
 const wsIterateBtn = document.getElementById("wsIterateBtn");
 const wsCopyBtn = document.getElementById("wsCopyBtn");
 const wsMetaRow = document.getElementById("wsMetaRow");
@@ -43,8 +46,15 @@ const wsOutputB = document.getElementById("wsOutputB");
 
 const wsHistoryList = document.getElementById("wsHistoryList");
 const wsClearHistoryBtn = document.getElementById("wsClearHistoryBtn");
+const wsTrainStats = document.getElementById("wsTrainStats");
+const wsTrainStatus = document.getElementById("wsTrainStatus");
+const wsExportSftBtn = document.getElementById("wsExportSftBtn");
+const wsExportDpoBtn = document.getElementById("wsExportDpoBtn");
+const wsContributeBtn = document.getElementById("wsContributeBtn");
+const wsClearTrainBtn = document.getElementById("wsClearTrainBtn");
 
 let currentMode = "auto";
+let currentExampleId = "";
 
 function syncTemplateOptions(mode, preferredTemplate) {
   const options = getTemplatesForMode(mode);
@@ -131,6 +141,24 @@ async function renderHistory() {
   });
 }
 
+function updateTrainingStatsUI(stats) {
+  if (!stats || !wsTrainStats) return;
+  wsTrainStats.textContent = `${stats.total} saved examples • ${stats.positive} 👍 positive • ${stats.dpoPairs} DPO pairs`;
+}
+
+async function refreshTrainingStats() {
+  const res = await chrome.runtime.sendMessage({ type: "GET_TRAINING_DATA" });
+  if (res?.ok) updateTrainingStatsUI(res.stats);
+}
+
+function setResultButtonsEnabled(enabled) {
+  [wsCopyBtn, wsIterateBtn, wsRateGoodBtn, wsRateBadBtn, wsSaveEditBtn, wsContributeBtn].forEach(
+    (b) => {
+      if (b) b.disabled = !enabled;
+    }
+  );
+}
+
 async function init() {
   const stored = await chrome.storage.local.get(DEFAULT_SETTINGS);
   const settings = { ...DEFAULT_SETTINGS, ...stored };
@@ -141,6 +169,7 @@ async function init() {
   setMode(settings.mode || "auto", settings.template || "general");
   updateSettingsVisibility(settings.provider, false);
   await renderHistory();
+  await refreshTrainingStats();
 }
 
 modeButtons.forEach((btn) => {
@@ -226,13 +255,14 @@ wsOptimizeBtn.addEventListener("click", async () => {
     if (!res?.ok || !res.result) throw new Error(res?.error || "Optimization failed.");
 
     wsOptimized.value = res.result.improvedPrompt || "";
-    wsCopyBtn.disabled = !wsOptimized.value;
-    wsIterateBtn.disabled = !wsOptimized.value;
+    currentExampleId = res.result.exampleId || "";
+    setResultButtonsEnabled(Boolean(wsOptimized.value));
     renderList(wsChangesList, res.result.changes);
     renderList(wsQuestionsList, res.result.openQuestions);
     wsMetaRow.classList.remove("hidden");
     wsStatus.textContent = "Optimized!";
     await renderHistory();
+    await refreshTrainingStats();
   } catch (err) {
     wsStatus.classList.add("error");
     wsStatus.textContent = err instanceof Error ? err.message : "Optimization failed.";
@@ -319,6 +349,74 @@ wsRunAbBtn.addEventListener("click", async () => {
 wsClearHistoryBtn.addEventListener("click", async () => {
   await chrome.storage.local.set({ promptHistory: [] });
   await renderHistory();
+});
+
+async function submitFeedback(rating, finalPrompt = "") {
+  if (!currentExampleId) return;
+  const res = await chrome.runtime.sendMessage({
+    type: "RATE_TRAINING_EXAMPLE",
+    exampleId: currentExampleId,
+    rating,
+    finalPrompt
+  });
+  if (res?.ok) {
+    updateTrainingStatsUI(res.stats);
+    wsTrainStatus.textContent =
+      rating === "edited"
+        ? "Saved your edit as an SFT + DPO training pair!"
+        : `Saved feedback (${rating}) for training & self-learning.`;
+  }
+}
+
+wsRateGoodBtn.addEventListener("click", () => submitFeedback("good", wsOptimized.value));
+wsRateBadBtn.addEventListener("click", () => submitFeedback("bad"));
+wsSaveEditBtn.addEventListener("click", () => submitFeedback("edited", wsOptimized.value));
+
+function downloadJsonl(filename, text) {
+  const blob = new Blob([text], { type: "application/jsonl;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function handleExport(format) {
+  const res = await chrome.runtime.sendMessage({ type: "EXPORT_TRAINING_DATA", format });
+  if (!res?.ok || !res.jsonl) {
+    wsTrainStatus.textContent =
+      format === "dpo"
+        ? "No edited DPO preference pairs yet (edit an optimized output and click 💾 Save Edit)."
+        : "No approved training examples yet.";
+    return;
+  }
+  downloadJsonl(`prompt-enhancer-${format}.jsonl`, res.jsonl);
+  wsTrainStatus.textContent = `Downloaded prompt-enhancer-${format}.jsonl`;
+}
+
+wsExportSftBtn.addEventListener("click", () => handleExport("sft"));
+wsExportDpoBtn.addEventListener("click", () => handleExport("dpo"));
+
+wsClearTrainBtn.addEventListener("click", async () => {
+  const res = await chrome.runtime.sendMessage({ type: "CLEAR_TRAINING_DATA" });
+  if (res?.ok) {
+    updateTrainingStatsUI(res.stats);
+    wsTrainStatus.textContent = "Cleared saved training data.";
+  }
+});
+
+wsContributeBtn.addEventListener("click", () => {
+  const orig = wsOriginal.value.trim();
+  const imp = wsOptimized.value.trim();
+  if (!orig || !imp) return;
+  const title = encodeURIComponent(`[Training Example] ${currentMode}: ${orig.slice(0, 50)}`);
+  const body = encodeURIComponent(
+    `### Training Contribution\n- **Mode:** ${currentMode}\n- **Template:** ${wsTemplate.value}\n\n**Original Prompt:**\n\`\`\`\n${orig}\n\`\`\`\n\n**Approved Prompt:**\n\`\`\`\n${imp}\n\`\`\`\n`
+  );
+  chrome.tabs.create({
+    url: `https://github.com/Chandanaaaav/prompt-enhancer-universal/issues/new?title=${title}&body=${body}`
+  });
 });
 
 init();

@@ -251,11 +251,17 @@ export async function enhanceWithSettings(
   const fetchImpl = typeof optionsOrFetch === "function" ? optionsOrFetch : maybeFetch;
   const options =
     typeof optionsOrFetch === "function"
-      ? { mode: settings?.mode || "auto", template: settings?.template || "general", pageHost: "" }
+      ? {
+          mode: settings?.mode || "auto",
+          template: settings?.template || "general",
+          pageHost: "",
+          fewShotExamples: []
+        }
       : {
           mode: optionsOrFetch?.mode || settings?.mode || "auto",
           template: optionsOrFetch?.template || settings?.template || "general",
-          pageHost: optionsOrFetch?.pageHost || ""
+          pageHost: optionsOrFetch?.pageHost || "",
+          fewShotExamples: optionsOrFetch?.fewShotExamples || []
         };
 
   const cleanPrompt = stripImproveTag(prompt);
@@ -267,10 +273,16 @@ export async function enhanceWithSettings(
   const { systemPrompt, userContent, effectiveMode, effectiveTemplate } =
     buildOptimizationMessages(cleanPrompt, options);
   const rawText = await callProvider({ systemPrompt, userContent }, settings, fetchImpl);
-  return parseEnhancementResponse(rawText, cleanPrompt, {
+  const parsed = parseEnhancementResponse(rawText, cleanPrompt, {
     mode: effectiveMode,
     template: effectiveTemplate
   });
+  return {
+    ...parsed,
+    effectiveMode,
+    effectiveTemplate,
+    systemPrompt
+  };
 }
 
 /**
