@@ -455,11 +455,7 @@ class DesktopPromptEnhancerApp:
             fg = user32.GetForegroundWindow()
             if fg:
                 fg_root = user32.GetAncestor(fg, GA_ROOT) or fg
-                own_hwnds = {self.root.winfo_id()}
-                if self.pill_win and self.pill_win.winfo_exists():
-                    own_hwnds.add(self.pill_win.winfo_id())
-                if self.toast_win and self.toast_win.winfo_exists():
-                    own_hwnds.add(self.toast_win.winfo_id())
+                own_hwnds = self._own_hwnds()
                 if fg_root not in own_hwnds and fg not in own_hwnds:
                     self._last_external_hwnd = fg
         except Exception:
@@ -558,9 +554,9 @@ class DesktopPromptEnhancerApp:
 
         if user32.GetClipboardSequenceNumber() == seq_before:
             send_chord(VK_CONTROL, VK_A)
-            time.sleep(0.04)
+            time.sleep(0.08)
             send_chord(VK_CONTROL, VK_C)
-            for _ in range(15):
+            for _ in range(25):
                 time.sleep(0.02)
                 if user32.GetClipboardSequenceNumber() != seq_before:
                     break
@@ -606,6 +602,13 @@ class DesktopPromptEnhancerApp:
 
         self.root.after(0, _apply)
 
+    def _own_hwnds(self) -> set[int]:
+        hwnds = {self.root.winfo_id()}
+        for win in (self.pill_win, self.toast_win):
+            if win and win.winfo_exists():
+                hwnds.add(win.winfo_id())
+        return hwnds
+
     def _handle_hotkey(self, from_pill: bool = False) -> None:
         if not self.busy_lock.acquire(blocking=False):
             return
@@ -613,12 +616,16 @@ class DesktopPromptEnhancerApp:
         try:
             wait_modifiers_released()
             if from_pill and self._last_external_hwnd:
-                user32.SetForegroundWindow(self._last_external_hwnd)
-                time.sleep(0.06)
+                cur_fg = user32.GetForegroundWindow()
+                cur_root = user32.GetAncestor(cur_fg, GA_ROOT) or cur_fg if cur_fg else None
+                own = self._own_hwnds()
+                if not cur_fg or cur_fg in own or cur_root in own:
+                    user32.SetForegroundWindow(self._last_external_hwnd)
+                    time.sleep(0.08)
             raw_text, prev_clip = self._capture_active_text()
             if not raw_text.strip():
                 self._set_clipboard(prev_clip)
-                self._show_toast("No text found to enhance")
+                self._show_toast("Click inside the prompt box first, then click ✨ Enhance")
                 return
 
             self._show_toast("✨ Enhancing prompt...", duration_ms=0)

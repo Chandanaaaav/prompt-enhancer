@@ -304,7 +304,10 @@
         exampleId: exampleId || ""
       });
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : "Enhancement failed.";
+      const rawMsg =
+        err && typeof err.message === "string" && err.message
+          ? err.message
+          : "Enhancement failed.";
       const friendlyMsg = /Extension context invalidated/i.test(rawMsg)
         ? "Extension was updated — refresh this page (Ctrl+R) to reconnect."
         : rawMsg;
@@ -336,6 +339,40 @@
     enhanceTarget(activeTarget);
   });
 
+  const AI_CHAT_HOST_RE =
+    /(?:^|\.)(claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com|perplexity\.ai|chat\.deepseek\.com|deepseek\.com|copilot\.microsoft\.com|grok\.com|poe\.com)$/i;
+
+  function isAiChatHost() {
+    return AI_CHAT_HOST_RE.test(window.location.hostname || "");
+  }
+
+  function syncActiveTarget() {
+    const focused = resolveEditableTarget(document.activeElement);
+    if (focused) {
+      activeTarget = focused;
+      positionButton();
+      return;
+    }
+    if (activeTarget && activeTarget.isConnected) {
+      const resolved = resolveEditableTarget(activeTarget);
+      if (resolved) {
+        activeTarget = resolved;
+        positionButton();
+        return;
+      }
+    }
+    if (isAiChatHost()) {
+      const primary = findPrimaryEditable();
+      if (primary) {
+        activeTarget = primary;
+        positionButton();
+        return;
+      }
+    }
+    activeTarget = null;
+    bar.style.display = "none";
+  }
+
   document.addEventListener(
     "focusin",
     (event) => {
@@ -345,6 +382,14 @@
         activeTarget = resolved;
         positionButton();
       } else if (!bar.contains(target) && !toast.contains(target)) {
+        if (isAiChatHost()) {
+          const primary = findPrimaryEditable();
+          if (primary) {
+            activeTarget = primary;
+            positionButton();
+            return;
+          }
+        }
         activeTarget = null;
         bar.style.display = "none";
       }
@@ -356,9 +401,27 @@
   window.addEventListener("resize", positionButton, true);
   document.addEventListener("input", positionButton, true);
 
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type === "TRIGGER_ENHANCE_ACTIVE") {
-      enhanceTarget(activeTarget, message.selectionText || "");
-    }
-  });
+  if (typeof MutationObserver === "function" && isAiChatHost() && document.body) {
+    let syncTimer = null;
+    const observer = new MutationObserver(() => {
+      if (syncTimer) return;
+      syncTimer = setTimeout(() => {
+        syncTimer = null;
+        if (!activeTarget || !activeTarget.isConnected) {
+          syncActiveTarget();
+        }
+      }, 180);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  syncActiveTarget();
+
+  if (chrome?.runtime?.onMessage?.addListener) {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (message?.type === "TRIGGER_ENHANCE_ACTIVE") {
+        enhanceTarget(activeTarget, message.selectionText || "");
+      }
+    });
+  }
 })();
