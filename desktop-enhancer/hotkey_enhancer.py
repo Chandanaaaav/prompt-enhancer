@@ -137,14 +137,16 @@ def _make_key_input(vk: int, key_up: bool = False) -> INPUT:
 
 
 def send_chord(mod_vk: int, key_vk: int) -> None:
-    """Send a two-key shortcut chord (e.g. Ctrl+C, Ctrl+A, Ctrl+V)."""
-    seq = (INPUT * 4)(
+    """Send a two-key shortcut chord (e.g. Ctrl+C, Ctrl+A, Ctrl+V) with Electron-safe pacing."""
+    steps = (
         _make_key_input(mod_vk, False),
         _make_key_input(key_vk, False),
         _make_key_input(key_vk, True),
         _make_key_input(mod_vk, True),
     )
-    user32.SendInput(4, seq, ctypes.sizeof(INPUT))
+    for item in steps:
+        user32.SendInput(1, ctypes.byref(item), ctypes.sizeof(INPUT))
+        time.sleep(0.015)
 
 
 def wait_modifiers_released(timeout_sec: float = 0.6) -> None:
@@ -328,11 +330,13 @@ class DesktopPromptEnhancerApp:
     def _apply_noactivate(self, win: tk.Toplevel) -> None:
         win.update_idletasks()
         if hasattr(user32, "GetWindowLongPtrW"):
-            hwnd = win.winfo_id()
-            ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
-            user32.SetWindowLongPtrW(
-                hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-            )
+            wid = win.winfo_id()
+            root_hwnd = user32.GetAncestor(wid, GA_ROOT)
+            for hwnd in {wid, root_hwnd} - {0, None}:
+                ex_style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+                user32.SetWindowLongPtrW(
+                    hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+                )
 
     def _pill_pos_file(self) -> str:
         folder = os.path.join(
@@ -602,10 +606,14 @@ class DesktopPromptEnhancerApp:
         self.root.after(0, _apply)
 
     def _own_hwnds(self) -> set[int]:
-        hwnds = {self.root.winfo_id()}
-        for win in (self.pill_win, self.toast_win):
+        hwnds = set()
+        for win in (self.root, self.pill_win, self.toast_win):
             if win and win.winfo_exists():
-                hwnds.add(win.winfo_id())
+                wid = win.winfo_id()
+                root_hwnd = user32.GetAncestor(wid, GA_ROOT)
+                hwnds.add(wid)
+                if root_hwnd:
+                    hwnds.add(root_hwnd)
         return hwnds
 
     def _handle_hotkey(self, from_pill: bool = False) -> None:
