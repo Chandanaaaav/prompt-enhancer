@@ -1,4 +1,6 @@
 const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const vscode = require("vscode");
@@ -8,6 +10,21 @@ const SECRET_API_KEY = "promptEnhancer.apiKey";
 const HISTORY_KEY = "promptEnhancer.history";
 const TRAINING_KEY = "promptEnhancer.training";
 const MAX_HISTORY = 20;
+const SHARED_STATE_FILE = path.join(os.homedir(), ".prompt-enhancer-shared.json");
+
+function writeSharedState(patch) {
+  try {
+    let current = {};
+    if (fs.existsSync(SHARED_STATE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SHARED_STATE_FILE, "utf8"));
+      if (parsed && typeof parsed === "object") current = parsed;
+    }
+    const next = { ...current, ...patch, updatedAt: Date.now() };
+    fs.writeFileSync(SHARED_STATE_FILE, JSON.stringify(next, null, 2) + "\n", "utf8");
+  } catch {
+    // Shared state sync is best-effort and must never break IDE commands.
+  }
+}
 
 let coreModulesPromise = null;
 
@@ -56,6 +73,7 @@ async function saveSettings(context, next) {
     template: next.template || "general"
   };
   await context.globalState.update(SETTINGS_KEY, toStore);
+  writeSharedState(toStore);
   if (typeof next.apiKey === "string") {
     await context.secrets.store(SECRET_API_KEY, next.apiKey.trim());
   }
@@ -297,7 +315,16 @@ function attachWebviewBridge(webview, context, openStudioFn) {
     const { providers, trainingData } = await loadCore();
 
     if (msg.type === "READY") {
-      webview.postMessage(await buildStatePayload(context));
+      const payload = await buildStatePayload(context);
+      writeSharedState({
+        provider: payload.settings.provider,
+        baseUrl: payload.settings.baseUrl,
+        model: payload.settings.model,
+        mode: payload.settings.mode,
+        template: payload.settings.template,
+        training: context.globalState.get(TRAINING_KEY, [])
+      });
+      webview.postMessage(payload);
     } else if (msg.type === "OPEN_STUDIO") {
       openStudioFn();
     } else if (msg.type === "PULL_EDITOR") {
@@ -431,6 +458,7 @@ function attachWebviewBridge(webview, context, openStudioFn) {
           finalPrompt: (msg.finalPrompt || existing.finalPrompt || existing.improvedPrompt).trim()
         });
         await context.globalState.update(TRAINING_KEY, updated);
+        writeSharedState({ training: updated });
       }
       webview.postMessage({
         type: "TRAINING_UPDATED",
@@ -439,6 +467,7 @@ function attachWebviewBridge(webview, context, openStudioFn) {
       });
     } else if (msg.type === "CLEAR_TRAINING") {
       await context.globalState.update(TRAINING_KEY, []);
+      writeSharedState({ training: [] });
       webview.postMessage({
         type: "TRAINING_UPDATED",
         trainingStats: trainingData.summarizeTrainingStats([]),

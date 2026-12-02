@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +18,17 @@ import hotkey_enhancer as h  # noqa: E402
 
 
 class TestDesktopEnhancer(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self._shared_patch = mock.patch.object(
+            h, "SHARED_STATE_FILE", os.path.join(self._tmp_dir.name, "shared.json")
+        )
+        self._shared_patch.start()
+
+    def tearDown(self) -> None:
+        self._shared_patch.stop()
+        self._tmp_dir.cleanup()
+
     def test_pill_modes_match_mode_templates(self) -> None:
         for _label, mode, template in h.QUICK_PILL_MODES:
             self.assertIn(mode, h.MODE_TEMPLATES)
@@ -66,6 +79,17 @@ class TestDesktopEnhancer(unittest.TestCase):
             with mock.patch.object(h.subprocess, "run", return_value=empty_proc):
                 with self.assertRaisesRegex(RuntimeError, "node failed"):
                     app._run_enhance_cli("rough prompt")
+        finally:
+            app._on_close()
+
+    def test_shared_state_syncs_mode_and_template(self) -> None:
+        app = h.DesktopPromptEnhancerApp()
+        try:
+            app._apply_shared_state({"mode": "image", "template": "image_general", "provider": "offline"})
+            self.assertEqual(app.mode_var.get(), "image")
+            self.assertEqual(app.template_var.get(), "image_general")
+            self.assertEqual(app.provider_var.get(), "offline")
+            self.assertEqual(app.pill_mode_btn.cget("text"), "Image")
         finally:
             app._on_close()
 

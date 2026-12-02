@@ -1,4 +1,20 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { enhanceWithSettings } from "../browser-extension/src/providers.js";
+import { selectFewShotExamples } from "../browser-extension/src/training_data.js";
+
+const SHARED_STATE_FILE = path.join(os.homedir(), ".prompt-enhancer-shared.json");
+
+function readSharedState() {
+  try {
+    if (!fs.existsSync(SHARED_STATE_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(SHARED_STATE_FILE, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 function readStdin() {
   return new Promise((resolve, reject) => {
@@ -56,18 +72,26 @@ async function main() {
     return;
   }
 
+  const shared = readSharedState();
   const settings = {
     provider: opts.provider,
-    model: opts.model,
-    baseUrl: opts.baseUrl,
+    model:
+      shared.provider === opts.provider && shared.model ? shared.model : opts.model,
+    baseUrl:
+      shared.provider === opts.provider && shared.baseUrl ? shared.baseUrl : opts.baseUrl,
     mode: opts.mode,
     template: opts.template
   };
+  const fewShotExamples = selectFewShotExamples(shared.training || [], {
+    mode: opts.mode === "auto" ? "user" : opts.mode,
+    template: opts.template
+  });
 
   try {
     const result = await enhanceWithSettings(rawInput, settings, {
       mode: opts.mode,
-      template: opts.template
+      template: opts.template,
+      fewShotExamples
     });
     process.stdout.write(JSON.stringify({ ok: true, usedFallback: false, ...result }));
   } catch (err) {

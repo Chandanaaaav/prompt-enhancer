@@ -112,6 +112,8 @@ kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 
 GA_ROOT = 2
 
+SHARED_STATE_FILE = os.path.join(os.path.expanduser("~"), ".prompt-enhancer-shared.json")
+
 QUICK_PILL_MODES = [
     ("Auto", "auto", "general"),
     ("App", "user", "app_builder"),
@@ -198,10 +200,15 @@ class DesktopPromptEnhancerApp:
         self.pill_mode_idx = 0
         self._last_external_hwnd = None
         self._drag_offset = (0, 0)
+        self._shared_mtime = self._get_shared_mtime()
+        self._track_job = None
+        self._sync_job = None
 
         self._build_ui()
         self._build_floating_pill()
+        self._sync_shared_state({"mode": self.mode_var.get(), "template": self.template_var.get()})
         self._track_foreground()
+        self._poll_shared_state()
         self._start_hotkey_thread()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -285,11 +292,77 @@ class DesktopPromptEnhancerApp:
         ).pack(side="left", padx=6)
         ttk.Button(actions, text="Minimize", command=self.root.iconify).pack(side="right")
 
-    def _on_mode_change(self, _event=None) -> None:
+    def _on_mode_change(self, _event=None, sync_shared: bool = True) -> None:
         choices = MODE_TEMPLATES.get(self.mode_var.get(), MODE_TEMPLATES["auto"])
         self.tpl_box["values"] = choices
         if self.template_var.get() not in choices:
             self.template_var.set(choices[0])
+        self._refresh_pill_mode_label()
+        if sync_shared:
+            self._sync_shared_state(
+                {"mode": self.mode_var.get(), "template": self.template_var.get()}
+            )
+
+    def _get_shared_mtime(self) -> float:
+        try:
+            return os.path.getmtime(SHARED_STATE_FILE)
+        except OSError:
+            return 0.0
+
+    def _sync_shared_state(self, patch: dict) -> None:
+        try:
+            current = {}
+            if os.path.exists(SHARED_STATE_FILE):
+                with open(SHARED_STATE_FILE, encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    current = loaded
+            current.update(patch)
+            current["updatedAt"] = int(time.time() * 1000)
+            with open(SHARED_STATE_FILE, "w", encoding="utf-8") as fh:
+                json.dump(current, fh, indent=2)
+                fh.write("\n")
+            self._shared_mtime = self._get_shared_mtime()
+        except Exception:
+            pass
+
+    def _refresh_pill_mode_label(self) -> None:
+        if not hasattr(self, "pill_mode_btn") or not self.pill_mode_btn:
+            return
+        cur_mode = self.mode_var.get()
+        cur_tpl = self.template_var.get()
+        for idx, (label, mode, tpl) in enumerate(QUICK_PILL_MODES):
+            if mode == cur_mode and tpl == cur_tpl:
+                self.pill_mode_idx = idx
+                self.pill_mode_btn.config(text=label)
+                return
+        self.pill_mode_btn.config(text="Auto" if cur_mode == "auto" else cur_mode.capitalize())
+
+    def _apply_shared_state(self, data: dict) -> None:
+        mode = data.get("mode")
+        template = data.get("template")
+        provider = data.get("provider")
+        if provider in ("qwen_ollama", "offline"):
+            self.provider_var.set(provider)
+        if mode in MODE_TEMPLATES:
+            self.mode_var.set(mode)
+            choices = MODE_TEMPLATES[mode]
+            self.tpl_box["values"] = choices
+            self.template_var.set(template if template in choices else choices[0])
+            self._refresh_pill_mode_label()
+
+    def _poll_shared_state(self) -> None:
+        try:
+            mtime = self._get_shared_mtime()
+            if mtime > self._shared_mtime:
+                self._shared_mtime = mtime
+                with open(SHARED_STATE_FILE, encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    self._apply_shared_state(loaded)
+        except Exception:
+            pass
+        self._sync_job = self.root.after(800, self._poll_shared_state)
 
     def _call_on_ui(self, fn):
         done = threading.Event()
@@ -468,10 +541,11 @@ class DesktopPromptEnhancerApp:
     def _cycle_pill_mode(self) -> None:
         self.pill_mode_idx = (self.pill_mode_idx + 1) % len(QUICK_PILL_MODES)
         label, mode, tpl = QUICK_PILL_MODES[self.pill_mode_idx]
-        self.pill_mode_btn.config(text=label)
         self.mode_var.set(mode)
-        self._on_mode_change()
+        self._on_mode_change(sync_shared=False)
         self.template_var.set(tpl)
+        self.pill_mode_btn.config(text=label)
+        self._sync_shared_state({"mode": mode, "template": tpl})
 
     def _track_foreground(self) -> None:
         try:
@@ -483,7 +557,7 @@ class DesktopPromptEnhancerApp:
                     self._last_external_hwnd = fg
         except Exception:
             pass
-        self.root.after(200, self._track_foreground)
+        self._track_job = self.root.after(200, self._track_foreground)
 
     def _on_pill_enhance_click(self) -> None:
         threading.Thread(target=self._handle_hotkey, args=(True,), daemon=True).start()
@@ -730,6 +804,14 @@ class DesktopPromptEnhancerApp:
             self.status_var.set("Copied enhanced prompt to clipboard.")
 
     def _on_close(self) -> None:
+        for job_attr in ("_track_job", "_sync_job", "toast_hide_job"):
+            job = getattr(self, job_attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, job_attr, None)
         if self.hotkey_thread_id:
             user32.PostThreadMessageW(self.hotkey_thread_id, WM_QUIT, 0, 0)
         self.root.destroy()
