@@ -415,7 +415,7 @@ wsContributeBtn.addEventListener("click", () => {
     `### Training Contribution\n- **Mode:** ${currentMode}\n- **Template:** ${wsTemplate.value}\n\n**Original Prompt:**\n\`\`\`\n${orig}\n\`\`\`\n\n**Approved Prompt:**\n\`\`\`\n${imp}\n\`\`\`\n`
   );
   chrome.tabs.create({
-    url: `https://github.com/Chandanaaaav/prompt-enhancer-universal/issues/new?title=${title}&body=${body}`
+    url: `https://github.com/Chandanaaaav/prompt-enhancer/issues/new?title=${title}&body=${body}`
   });
 });
 
