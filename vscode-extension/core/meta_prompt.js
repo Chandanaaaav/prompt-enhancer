@@ -24,6 +24,7 @@ export const PROMPT_MODES = {
 const SHARED_DIRECT_OUTPUT_RULES = `Critical Output Rules:
 - First understand the user's true underlying goal, target platform, and implicit requirements internally.
 - Directly output ONLY the finished optimized prompt text.
+- Keep the rewritten prompt crisp, direct, and token-efficient: cut filler words, throat-clearing, and bloated phrasing while preserving every core requirement and deliverable.
 - Do NOT answer, execute, or fulfill the request yourself.
 - Do NOT include explanations, greetings, headings like "Here is the optimized prompt:", or surrounding markdown code fences.
 - Write in the user's voice speaking TO an AI assistant/generator (never ask questions back to the user).
@@ -482,6 +483,111 @@ export function buildSystemPrompt({ mode = "user", template = "general" } = {}) 
   return resolvedMode === "system" && fallbackTpl.systemModePrompt
     ? fallbackTpl.systemModePrompt
     : fallbackTpl.systemPrompt;
+}
+
+const MODEL_OPUS_RE =
+  /\b(architect(?:ure)?|system\s+design|distributed|migration|refactor\s+(?:all|entire|across|multi)|security\s+audit|vulnerability|race\s+condition|deadlock|memory\s+leak|root\s+cause|trade-?offs?|redesign|scalability|microservices|state\s+machine|compiler|concurren(?:t|cy))\b/i;
+
+const MODEL_REVIEW_RE =
+  /\b(test\s+review|review\s+tests?|code\s+review|audit\s+tests?)\b/i;
+
+const MODEL_CODE_OPT_RE =
+  /\b(optimi[sz]e\s+code|code\s+optimi[sz]er|speed\s+up|reduce\s+(?:latency|memory|complexity)|refactor\s+for\s+performance)\b/i;
+
+const MODEL_SONNET_RE =
+  /\b(fix|implement|build|create|debug|optimi[sz]e|refactor|review|unit\s+test|integration\s+test|tests?|api|endpoint|component|hook|database|sql|query|feature|bug|error|pull\s+request|pr|diff|function|class|module|typescript|python|javascript|react|node|algorithm|app|application|dashboard)\b/i;
+
+const MODEL_HAIKU_RE =
+  /\b(typo|rename|format|lint|summari[sz]e|summary|explain\s+(?:briefly|how)|what\s+does|list\s+files|find\s+where|grep|search|comment|docstring|readme|translate|convert\s+json|compress|token|spelling|grammar|clean\s+up)\b/i;
+
+/**
+ * Recommend the lowest-cost model tier and subagent suited for executing the prompt.
+ */
+export function recommendModel(
+  prompt,
+  { effectiveMode = "user", effectiveTemplate = "general" } = {}
+) {
+  const text = String(prompt || "").trim();
+  const wordCount = text ? text.split(/\s+/).length : 0;
+
+  if (effectiveMode === "image") {
+    return {
+      tier: "image",
+      agent: "image-generator",
+      switchCommand: "Send to Image Generator",
+      reason: "Visual prompt — send to Midjourney, Flux, Ideogram, or GPT Image."
+    };
+  }
+
+  if (effectiveMode === "video") {
+    return {
+      tier: "video",
+      agent: "video-generator",
+      switchCommand: "Send to Video Generator",
+      reason: "Video prompt — send to Runway, Kling, Veo, or Sora."
+    };
+  }
+
+  if (MODEL_REVIEW_RE.test(text)) {
+    return {
+      tier: "sonnet",
+      agent: "test-reviewer",
+      switchCommand: "/model sonnet",
+      reason: "Code & test review needs strong edge-case detection."
+    };
+  }
+
+  if (MODEL_CODE_OPT_RE.test(text)) {
+    return {
+      tier: "sonnet",
+      agent: "code-optimizer",
+      switchCommand: "/model sonnet",
+      reason: "Performance optimization needs clean algorithmic edits."
+    };
+  }
+
+  if (MODEL_OPUS_RE.test(text) || wordCount >= 90) {
+    return {
+      tier: "opus",
+      agent: "architect-opus",
+      switchCommand: "/model opus",
+      reason: "Complex architecture or multi-part design fits Opus reasoning."
+    };
+  }
+
+  if (effectiveTemplate === "app_builder" || effectiveTemplate === "coding") {
+    return {
+      tier: "sonnet",
+      agent: "code-sonnet",
+      switchCommand: "/model sonnet",
+      reason: "App/coding work runs best on Sonnet without Opus token cost."
+    };
+  }
+
+  if (MODEL_HAIKU_RE.test(text) && wordCount <= 25 && !MODEL_SONNET_RE.test(text)) {
+    return {
+      tier: "haiku",
+      agent: "fast-haiku",
+      switchCommand: "/model haiku",
+      reason: "Short summary/lookup runs fastest and cheapest on Haiku."
+    };
+  }
+
+  if (MODEL_SONNET_RE.test(text) || wordCount > 15) {
+    return {
+      tier: "sonnet",
+      agent: "code-sonnet",
+      switchCommand: "/model sonnet",
+      reason: "Implementation, debugging, or multi-step tasks fit Sonnet."
+    };
+  }
+
+  return {
+    tier: "haiku",
+    agent: "fast-haiku",
+    switchCommand: "/model haiku",
+    reason: "Straightforward request suited for fast, low-token Haiku."
+  };
 }
 
 /**

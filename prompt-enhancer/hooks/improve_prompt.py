@@ -167,8 +167,9 @@ def build_combined_context(
 
     sections: list[str] = []
     clean_prompt = strip_control_tags(stripped)
+    enhance_active = bool(should_enhance(stripped, mode) and meta_prompt_text)
 
-    if token_optimizer_enabled and TOKENS_TAG_PATTERN.search(stripped) and compress_prompt is not None:
+    if token_optimizer_enabled and (TOKENS_TAG_PATTERN.search(stripped) or enhance_active) and compress_prompt is not None:
         stats = compress_prompt(clean_prompt)
         sections.append(
             "Token Optimizer analysis:\n"
@@ -194,7 +195,7 @@ def build_combined_context(
             "report findings by severity and add missing test coverage if requested."
         )
 
-    want_route = bool(ROUTE_TAG_PATTERN.search(stripped)) or (
+    want_route = bool(ROUTE_TAG_PATTERN.search(stripped)) or enhance_active or (
         auto_route
         and len(WORD_PATTERN.findall(clean_prompt)) >= MIN_ALWAYS_WORDS
         and not is_plain_acknowledgement(clean_prompt)
@@ -206,14 +207,15 @@ def build_combined_context(
         and not REVIEW_TAG_PATTERN.search(stripped)
     ):
         rec = recommend_model(clean_prompt)
+        switch_cmd = rec.get("switchCommand") or f"/model {rec['model']}"
         sections.append(
             "Model Modulator recommendation:\n"
-            f"- Recommended tier: `{rec['model']}` via plugin subagent `{rec['agent']}`.\n"
+            f"- Recommended tier: `{rec['model']}` via plugin subagent `{rec['agent']}` (or switch session with `{switch_cmd}`).\n"
             f"- Reason: {rec['reason']}\n"
             f"Delegate execution to the `{rec['agent']}` subagent so it automatically runs on `{rec['model']}`."
         )
 
-    if should_enhance(stripped, mode) and meta_prompt_text:
+    if enhance_active:
         sections.append(build_additional_context(meta_prompt_text))
 
     return "\n\n---\n\n".join(sections)
@@ -229,6 +231,8 @@ def _handle_cli_flag(argv: list[str]) -> int | None:
         "--disable": lambda: save_config({"enabled": False}),
         "--tokens-on": lambda: save_config({"token_optimizer": True}),
         "--tokens-off": lambda: save_config({"token_optimizer": False}),
+        "--route-on": lambda: save_config({"auto_route": True}),
+        "--route-off": lambda: save_config({"auto_route": False}),
     }
     fn = actions.get(flag)
     if not fn:

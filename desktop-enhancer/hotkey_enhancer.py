@@ -712,6 +712,17 @@ class DesktopPromptEnhancerApp:
                     hwnds.add(root_hwnd)
         return hwnds
 
+    @staticmethod
+    def _format_result_meta(result: dict) -> str:
+        parts = []
+        tok = (result.get("tokenStats") or {}).get("improvedTokens")
+        if tok:
+            parts.append(f"~{tok} tok")
+        rec = result.get("recommendedModel") or {}
+        if rec.get("tier"):
+            parts.append(f"Model: {rec['tier']} ({rec.get('agent', rec['tier'])})")
+        return " • ".join(parts)
+
     def _handle_hotkey(self, from_pill: bool = False) -> None:
         if not self.busy_lock.acquire(blocking=False):
             return
@@ -752,9 +763,11 @@ class DesktopPromptEnhancerApp:
 
             used_fallback = bool(result.get("usedFallback"))
             mode_label = "Offline fallback" if used_fallback else result.get("mode", "Qwen")
-            self._update_output_ui(improved, f"Enhanced via {mode_label} ({self.hotkey_label})")
+            meta_suffix = self._format_result_meta(result)
+            status_tail = f" • {meta_suffix}" if meta_suffix else ""
+            self._update_output_ui(improved, f"Enhanced via {mode_label} ({self.hotkey_label}){status_tail}")
             self._show_toast(
-                "✨ Enhanced (offline fallback)" if used_fallback else "✨ Prompt enhanced!"
+                ("✨ Offline fallback" if used_fallback else "✨ Prompt enhanced!") + status_tail
             )
         except Exception as exc:
             self._show_toast(f"Error: {exc}")
@@ -777,7 +790,9 @@ class DesktopPromptEnhancerApp:
                 improved = (result.get("improvedPrompt") or "").strip()
                 if result.get("ok") and improved:
                     self._set_clipboard(improved)
-                    self._update_output_ui(improved, "Clipboard enhanced & copied! Ready to paste.")
+                    meta_suffix = self._format_result_meta(result)
+                    tail = f" ({meta_suffix})" if meta_suffix else ""
+                    self._update_output_ui(improved, f"Clipboard enhanced & copied!{tail}")
                 else:
                     err = result.get("error") or "Enhancement failed."
                     self.root.after(0, lambda: self.status_var.set(err))

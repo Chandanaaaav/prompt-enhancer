@@ -13,13 +13,15 @@ PHRASE_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
         re.compile(
             r"^\s*(?:could\s+you(?:\s+please)?|would\s+you(?:\s+please)?|"
             r"can\s+you(?:\s+please)?|i\s+would\s+really\s+appreciate\s+it\s+if\s+you\s+could|"
-            r"i\s+would\s+like\s+you\s+to|please\s+help\s+me\s+(?:to\s+)?|please)\s*",
+            r"i\s+would\s+like\s+you\s+to|i\s+(?:want|need)\s+you\s+to|"
+            r"(?:please\s+)?make\s+sure\s+to|go\s+ahead\s+and|"
+            r"please\s+help\s+me\s+(?:to\s+)?|please)\s*",
             re.I | re.M,
         ),
         "",
     ),
     (re.compile(r"\bthank\s+you\s+(?:so\s+much|very\s+much)?\s*in\s+advance[.!]?", re.I), ""),
-    (re.compile(r"\b(?:basically|actually|honestly|literally|just\s+wanted\s+to\s+say\s+that)\b", re.I), ""),
+    (re.compile(r"\b(?:basically|actually|honestly|literally|essentially|simply|obviously|just\s+wanted\s+to\s+say\s+that)\b", re.I), ""),
     (re.compile(r"^\s*in\s+order\s+to\s+", re.I | re.M), ""),
     (re.compile(r"\bin\s+order\s+to\b", re.I), "to"),
     (re.compile(r"\bdue\s+to\s+the\s+fact\s+that\b", re.I), "because"),
@@ -27,6 +29,14 @@ PHRASE_REPLACEMENTS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bfor\s+the\s+purpose\s+of\b", re.I), "to"),
     (re.compile(r"\bin\s+the\s+event\s+that\b", re.I), "if"),
     (re.compile(r"\bwith\s+regard\s+to\b", re.I), "about"),
+    (re.compile(r"\b(?:is\s+able\s+to|has\s+the\s+ability\s+to)\b", re.I), "can"),
+    (re.compile(r"\ba\s+(?:large\s+number|lot)\s+of\b", re.I), "many"),
+    (re.compile(r"\bprior\s+to\b", re.I), "before"),
+    (re.compile(r"\bsubsequent\s+to\b", re.I), "after"),
+    (re.compile(r"\bwhether\s+or\s+not\b", re.I), "whether"),
+    (re.compile(r"\btake\s+into\s+consideration\b", re.I), "consider"),
+    (re.compile(r"\bprovide\s+an\s+explanation\s+of\b", re.I), "explain"),
+    (re.compile(r"\bgive\s+(?:me\s+)?a\s+summary\s+of\b", re.I), "summarize"),
 ]
 
 FENCED_CODE_RE = re.compile(r"```[\s\S]*?```")

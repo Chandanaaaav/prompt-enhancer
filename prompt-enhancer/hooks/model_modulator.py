@@ -24,7 +24,7 @@ HEAVY_CODE_PATTERNS = re.compile(
 
 SONNET_PATTERNS = re.compile(
     r"\b("
-    r"fix|"
+    r"fix|refactor|"
     r"implement|build|create|debug|optimi[sz]e|test\s+review|review|unit\s+test|integration\s+test|"
     r"api|endpoint|component|hook|database|query|feature|bug|error|pull\s+request|pr|diff|"
     r"function|class|module|typescript|python|javascript|react|node"
@@ -34,7 +34,8 @@ SONNET_PATTERNS = re.compile(
 
 HAIKU_PATTERNS = re.compile(
     r"\b("
-    r"typo|rename|format|lint|summari[sz]e|explain\s+briefly|list\s+files|find\s+where|"
+    r"typo|rename|format|lint|summari[sz]e|summary|explain\s+(?:briefly|how)|what\s+does|"
+    r"list\s+files|find\s+where|check\s+status|spelling|grammar|clean\s+up|"
     r"grep|search|comment|docstring|readme|translate|convert\s+json|compress|token"
     r")\b",
     re.I,
@@ -56,6 +57,7 @@ def recommend_model(prompt: str) -> dict[str, str]:
         return {
             "model": "sonnet",
             "agent": "test-reviewer",
+            "switchCommand": "/model sonnet",
             "reason": "Code & test review needs balanced code-reading accuracy and edge-case detection.",
         }
 
@@ -63,6 +65,7 @@ def recommend_model(prompt: str) -> dict[str, str]:
         return {
             "model": "sonnet",
             "agent": "code-optimizer",
+            "switchCommand": "/model sonnet",
             "reason": "Code optimization benefits from strong algorithmic reasoning and clean edits.",
         }
 
@@ -70,6 +73,7 @@ def recommend_model(prompt: str) -> dict[str, str]:
         return {
             "model": "opus",
             "agent": "architect-opus",
+            "switchCommand": "/model opus",
             "reason": "Complex architecture, deep debugging, or multi-part design benefits from Opus reasoning.",
         }
 
@@ -77,6 +81,7 @@ def recommend_model(prompt: str) -> dict[str, str]:
         return {
             "model": "haiku",
             "agent": "fast-haiku",
+            "switchCommand": "/model haiku",
             "reason": "Lightweight formatting, lookup, or summarization runs fastest and cheapest on Haiku.",
         }
 
@@ -84,11 +89,13 @@ def recommend_model(prompt: str) -> dict[str, str]:
         return {
             "model": "sonnet",
             "agent": "code-sonnet",
+            "switchCommand": "/model sonnet",
             "reason": "Implementation, bug fixing, and testing are ideal for Sonnet.",
         }
 
     return {
         "model": "haiku",
         "agent": "fast-haiku",
+        "switchCommand": "/model haiku",
         "reason": "Short, straightforward request suited for fast Haiku execution.",
     }

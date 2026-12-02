@@ -280,7 +280,8 @@
         throw new Error(response?.error || "Could not enhance prompt.");
       }
 
-      const { improvedPrompt, changes, openQuestions, mode, exampleId } = response.result;
+      const { improvedPrompt, changes, openQuestions, mode, exampleId, tokenStats, recommendedModel } =
+        response.result;
       if (el) {
         lastOriginal = { el, text: rawText };
         setPromptText(el, improvedPrompt);
@@ -289,6 +290,12 @@
       }
 
       const summaryParts = [];
+      if (tokenStats?.improvedTokens) {
+        summaryParts.push(`~${tokenStats.improvedTokens} tokens`);
+      }
+      if (recommendedModel?.tier) {
+        summaryParts.push(`Model: ${recommendedModel.tier} (${recommendedModel.switchCommand})`);
+      }
       if (changes?.length) summaryParts.push(changes.slice(0, 2).join(" • "));
       if (openQuestions?.length) summaryParts.push(`Questions: ${openQuestions.join(" ")}`);
 

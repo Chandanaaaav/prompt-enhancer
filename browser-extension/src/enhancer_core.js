@@ -260,6 +260,73 @@ export function offlineAnalyze(rawPrompt) {
   };
 }
 
+const ENHANCED_FILLER_PATTERNS = [
+  [/\b(?:please\s+kindly|kindly\s+please|kindly)\b/gi, ""],
+  [/\b(?:in\s+order\s+to)\b/gi, "to"],
+  [/\b(?:at\s+this\s+point\s+in\s+time)\b/gi, "now"],
+  [/\b(?:due\s+to\s+the\s+fact\s+that)\b/gi, "because"],
+  [/\b(?:for\s+the\s+purpose\s+of)\b/gi, "to"],
+  [/\b(?:in\s+the\s+event\s+that)\b/gi, "if"],
+  [/\b(?:with\s+regard\s+to)\b/gi, "about"]
+];
+
+/**
+ * Estimate LLM token count (~4 chars/token with word-floor guard).
+ */
+export function estimateTokens(text) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return 0;
+  const charEst = Math.ceil(cleaned.length / 4);
+  const wordEst = Math.ceil(cleaned.split(/\s+/).length * 1.3);
+  return Math.max(1, Math.round((charEst + wordEst) / 2));
+}
+
+/**
+ * Tighten filler phrasing without touching fenced code, inline code, or {{placeholders}}.
+ */
+export function compactEnhancedPrompt(text) {
+  const original = String(text || "").trim();
+  if (!original) return "";
+
+  const fenced = [];
+  const inline = [];
+  let working = original.replace(/```[\s\S]*?```/g, (m) => {
+    fenced.push(m);
+    return `__PE_FENCE_${fenced.length - 1}__`;
+  });
+  working = working.replace(/(`[^`\n]+`|\{\{[^{}]+\}\})/g, (m) => {
+    inline.push(m);
+    return `__PE_INLINE_${inline.length - 1}__`;
+  });
+
+  for (const [pattern, repl] of ENHANCED_FILLER_PATTERNS) {
+    working = working.replace(pattern, repl);
+  }
+  working = working
+    .replace(/[ \t]+/g, " ")
+    .replace(/[ \t]+([,.;:!?])/g, "$1")
+    .trim();
+
+  inline.forEach((val, idx) => {
+    working = working.replace(`__PE_INLINE_${idx}__`, val);
+  });
+  fenced.forEach((val, idx) => {
+    working = working.replace(`__PE_FENCE_${idx}__`, val);
+  });
+  return working;
+}
+
+/**
+ * Compute token counts for original vs enhanced prompts.
+ */
+export function buildTokenStats(originalText, improvedText) {
+  const originalTokens = estimateTokens(originalText);
+  const improvedTokens = estimateTokens(improvedText);
+  const savedTokens = Math.max(0, originalTokens - improvedTokens);
+  const savedPercent = originalTokens ? Number(((savedTokens / originalTokens) * 100).toFixed(1)) : 0;
+  return { originalTokens, improvedTokens, savedTokens, savedPercent };
+}
+
 function stripCodeFences(text) {
   return String(text || "")
     .trim()
@@ -304,7 +371,7 @@ export function parseEnhancementResponse(rawText, fallbackPrompt = "", options =
         parsed.originalPrompt;
       if (typeof candidate === "string" && candidate.trim()) {
         return {
-          improvedPrompt: cleanDirectPromptText(candidate),
+          improvedPrompt: compactEnhancedPrompt(cleanDirectPromptText(candidate)),
           changes: Array.isArray(parsed.changes)
             ? parsed.changes.slice(0, 4).map(String)
             : ["Optimized with AI"],
@@ -328,7 +395,7 @@ export function parseEnhancementResponse(rawText, fallbackPrompt = "", options =
     user: "Optimized user prompt"
   };
   return {
-    improvedPrompt,
+    improvedPrompt: compactEnhancedPrompt(improvedPrompt),
     changes: [modeLabelMap[options?.mode] || "Optimized with connected AI model"],
     openQuestions: [],
     mode: "ai"

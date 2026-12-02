@@ -188,6 +188,37 @@ class TestImprovePromptHook(unittest.TestCase):
         self.assertIn("architect-opus", route_ctx)
         self.assertIn("opus", route_ctx)
 
+        imp_res = run_hook(
+            json.dumps({"prompt": "Could you please give me a summary of README.md #improve"})
+        )
+        imp_ctx = json.loads(imp_res.stdout.decode("utf-8"))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Token Optimizer analysis:", imp_ctx)
+        self.assertIn("fast-haiku", imp_ctx)
+        self.assertIn("/model haiku", imp_ctx)
+
+    def test_cli_route_toggle_persists_auto_route(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = os.environ.copy()
+            env["HOME"] = tmpdir
+            env["USERPROFILE"] = tmpdir
+            on_res = subprocess.run(
+                [sys.executable, str(HOOK_SCRIPT), "--route-on"],
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(on_res.returncode, 0)
+            self.assertTrue(json.loads(on_res.stdout.decode("utf-8"))["auto_route"])
+
+            off_res = subprocess.run(
+                [sys.executable, str(HOOK_SCRIPT), "--route-off"],
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(off_res.returncode, 0)
+            self.assertFalse(json.loads(off_res.stdout.decode("utf-8"))["auto_route"])
+
 
 if __name__ == "__main__":
     unittest.main()

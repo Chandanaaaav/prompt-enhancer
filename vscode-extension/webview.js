@@ -371,18 +371,29 @@
         if (b) b.disabled = !hasOut || !currentExampleId;
       });
       els.changesList.innerHTML = "";
-      (res.changes || []).forEach((c) => {
+      const items = [...(res.changes || [])];
+      if (res.tokenStats?.improvedTokens) {
+        items.push(`Tokens: ~${res.tokenStats.improvedTokens} tok (raw: ~${res.tokenStats.originalTokens})`);
+      }
+      if (res.recommendedModel?.tier) {
+        items.push(
+          `Model: ${res.recommendedModel.tier} (${res.recommendedModel.agent}) — ${res.recommendedModel.reason}`
+        );
+      }
+      items.forEach((c) => {
         const li = document.createElement("li");
         li.textContent = c;
         els.changesList.appendChild(li);
       });
       if (msg.history) renderHistory(msg.history);
       updateTrainStats(msg.trainingStats);
+      const tokStr = res.tokenStats?.improvedTokens ? ` • ~${res.tokenStats.improvedTokens} tok` : "";
+      const modStr = res.recommendedModel?.tier ? ` • Use: ${res.recommendedModel.tier}` : "";
       setStatus(
         els.statusMsg,
         res.mode === "offline"
-          ? "Enhanced using offline fallback (start Ollama for Qwen)."
-          : "Optimized! Ready to copy or insert."
+          ? `Enhanced using offline fallback${tokStr}${modStr}`
+          : `Optimized${tokStr}${modStr}`
       );
     } else if (msg.type === "AB_RESULT") {
       setBusy(false);

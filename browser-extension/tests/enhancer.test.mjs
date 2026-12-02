@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  compactEnhancedPrompt,
   offlineAnalyze,
   offlineEnhance,
   parseAnalysisResponse,
@@ -18,6 +19,7 @@ import {
 import {
   buildOptimizationMessages,
   detectPromptModality,
+  recommendModel,
   resolveModeAndTemplate
 } from "../src/meta_prompt.js";
 import {
@@ -273,4 +275,26 @@ test("training_data collects feedback, injects few-shot examples, and exports SF
   const dpo = toDpoJsonl(list);
   assert.match(dpo, /"chosen":"Build a clean todo app with persistence and tests\."/);
   assert.match(dpo, /"rejected":"Build a todo app\."/);
+});
+
+test("recommendModel and compactEnhancedPrompt provide automatic model routing and token compaction", async () => {
+  assert.equal(recommendModel("summarize README.md briefly").tier, "haiku");
+  assert.equal(
+    recommendModel("build todo app", { effectiveMode: "user", effectiveTemplate: "app_builder" }).tier,
+    "sonnet"
+  );
+  assert.equal(
+    recommendModel("redesign distributed architecture and fix race condition").tier,
+    "opus"
+  );
+  assert.equal(recommendModel("sunset", { effectiveMode: "image" }).tier, "image");
+
+  const compacted = compactEnhancedPrompt(
+    "Please kindly fix `auth.js` for {{env}} in order to stop crashes."
+  );
+  assert.equal(compacted, "fix `auth.js` for {{env}} to stop crashes.");
+
+  const res = await enhanceWithSettings("summarize README", { provider: "offline" }, { mode: "auto" });
+  assert.equal(res.recommendedModel.tier, "haiku");
+  assert.ok(res.tokenStats.improvedTokens >= 1);
 });

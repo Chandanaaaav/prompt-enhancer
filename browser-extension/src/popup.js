@@ -224,13 +224,23 @@ enhanceBtn.addEventListener("click", async () => {
       throw new Error(response?.error || "Failed to optimize prompt.");
     }
 
-    const { improvedPrompt: out, changes, openQuestions } = response.result;
+    const { improvedPrompt: out, changes, openQuestions, tokenStats, recommendedModel } =
+      response.result;
     improvedPrompt.value = out;
     copyBtn.disabled = !out;
     resultBox.classList.remove("hidden");
-    renderList(changesWrap, changesList, changes);
+    const items = [...(changes || [])];
+    if (tokenStats?.improvedTokens) {
+      items.push(`Tokens: ~${tokenStats.improvedTokens} tok (raw: ~${tokenStats.originalTokens})`);
+    }
+    if (recommendedModel?.tier) {
+      items.push(`Model: ${recommendedModel.tier} (${recommendedModel.agent}) — ${recommendedModel.reason}`);
+    }
+    renderList(changesWrap, changesList, items);
     renderList(questionsWrap, questionsList, openQuestions);
-    statusMsg.textContent = "Ready to copy.";
+    statusMsg.textContent = recommendedModel?.tier
+      ? `Ready (~${tokenStats?.improvedTokens || "?"} tok • Model: ${recommendedModel.tier}).`
+      : "Ready to copy.";
   } catch (err) {
     statusMsg.classList.add("error");
     statusMsg.textContent = err instanceof Error ? err.message : "Optimization failed.";

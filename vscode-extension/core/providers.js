@@ -1,9 +1,12 @@
 import {
   buildAnalyzePrompt,
   buildIterateMessages,
-  buildOptimizationMessages
+  buildOptimizationMessages,
+  recommendModel,
+  resolveModeAndTemplate
 } from "./meta_prompt.js";
 import {
+  buildTokenStats,
   offlineAnalyze,
   offlineEnhance,
   parseAnalysisResponse,
@@ -244,6 +247,18 @@ async function callProvider({ systemPrompt, userContent }, settings, fetchImpl =
   return extractProviderText(provider, data);
 }
 
+function attachEnhancementMeta(cleanPrompt, result, { effectiveMode = "user", effectiveTemplate = "general", systemPrompt } = {}) {
+  const payload = {
+    ...result,
+    effectiveMode,
+    effectiveTemplate,
+    tokenStats: buildTokenStats(cleanPrompt, result?.improvedPrompt || ""),
+    recommendedModel: recommendModel(cleanPrompt, { effectiveMode, effectiveTemplate })
+  };
+  if (systemPrompt !== undefined) payload.systemPrompt = systemPrompt;
+  return payload;
+}
+
 /**
  * Enhance a prompt using the configured provider (or built-in offline mode).
  */
@@ -270,10 +285,13 @@ export async function enhanceWithSettings(
         };
 
   const cleanPrompt = stripImproveTag(prompt);
-  if (!cleanPrompt) return offlineEnhance("", options);
+  if (!cleanPrompt) return attachEnhancementMeta("", offlineEnhance("", options), options);
 
   const transport = getTransport(settings?.provider || "offline");
-  if (transport === "offline") return offlineEnhance(cleanPrompt, options);
+  if (transport === "offline") {
+    const resolved = resolveModeAndTemplate(cleanPrompt, options);
+    return attachEnhancementMeta(cleanPrompt, offlineEnhance(cleanPrompt, options), resolved);
+  }
 
   const { systemPrompt, userContent, effectiveMode, effectiveTemplate } =
     buildOptimizationMessages(cleanPrompt, options);
@@ -282,12 +300,11 @@ export async function enhanceWithSettings(
     mode: effectiveMode,
     template: effectiveTemplate
   });
-  return {
-    ...parsed,
+  return attachEnhancementMeta(cleanPrompt, parsed, {
     effectiveMode,
     effectiveTemplate,
     systemPrompt
-  };
+  });
 }
 
 /**
@@ -301,18 +318,22 @@ export async function iterateWithSettings(
   fetchImpl = fetch
 ) {
   const cleanPrompt = stripImproveTag(currentPrompt);
-  if (!cleanPrompt) return offlineEnhance("", options);
+  if (!cleanPrompt) return attachEnhancementMeta("", offlineEnhance("", options), options);
 
   const transport = getTransport(settings?.provider || "offline");
-  if (transport === "offline") return offlineEnhance(cleanPrompt, options);
+  if (transport === "offline") {
+    const resolved = resolveModeAndTemplate(cleanPrompt, options);
+    return attachEnhancementMeta(cleanPrompt, offlineEnhance(cleanPrompt, options), resolved);
+  }
 
   const { systemPrompt, userContent, effectiveMode, effectiveTemplate } =
     buildIterateMessages(cleanPrompt, feedback, options);
   const rawText = await callProvider({ systemPrompt, userContent }, settings, fetchImpl);
-  return parseEnhancementResponse(rawText, cleanPrompt, {
+  const parsed = parseEnhancementResponse(rawText, cleanPrompt, {
     mode: effectiveMode,
     template: effectiveTemplate
   });
+  return attachEnhancementMeta(cleanPrompt, parsed, { effectiveMode, effectiveTemplate });
 }
 
 /**
