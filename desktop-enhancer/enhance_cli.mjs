@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { enhanceWithSettings } from "../browser-extension/src/providers.js";
+import { compressWithSettings, enhanceWithSettings } from "../browser-extension/src/providers.js";
 import { selectFewShotExamples } from "../browser-extension/src/training_data.js";
 
 const SHARED_STATE_FILE = path.join(os.homedir(), ".prompt-enhancer-shared.json");
@@ -88,11 +88,14 @@ async function main() {
   });
 
   try {
-    const result = await enhanceWithSettings(rawInput, settings, {
-      mode: opts.mode,
-      template: opts.template,
-      fewShotExamples
-    });
+    const result =
+      opts.mode === "token_optimize"
+        ? await compressWithSettings(rawInput, settings)
+        : await enhanceWithSettings(rawInput, settings, {
+            mode: opts.mode,
+            template: opts.template,
+            fewShotExamples
+          });
     process.stdout.write(JSON.stringify({ ok: true, usedFallback: false, ...result }));
   } catch (err) {
     if (opts.fallbackOffline && opts.provider !== "offline") {

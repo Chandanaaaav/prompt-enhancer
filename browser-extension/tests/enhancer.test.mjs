@@ -11,13 +11,16 @@ import {
 } from "../src/enhancer_core.js";
 import {
   analyzeWithSettings,
+  buildChatRequest,
   buildProviderRequest,
+  compressWithSettings,
   enhanceWithSettings,
   iterateWithSettings,
   runPromptWithSettings
 } from "../src/providers.js";
 import {
   buildOptimizationMessages,
+  detectDeveloperIntent,
   detectPromptModality,
   recommendModel,
   resolveModeAndTemplate
@@ -297,4 +300,42 @@ test("recommendModel and compactEnhancedPrompt provide automatic model routing a
   const res = await enhanceWithSettings("summarize README", { provider: "offline" }, { mode: "auto" });
   assert.equal(res.recommendedModel.tier, "haiku");
   assert.ok(res.tokenStats.improvedTokens >= 1);
+});
+
+test("developer XML prompt wrapping, example turn injection, and <result> extraction work", async () => {
+  assert.equal(detectDeveloperIntent("fix my login bug its not working after i added jwt"), "debug");
+
+  const msgs = buildOptimizationMessages("fix my login bug its not working after i added jwt", {
+    mode: "auto",
+    template: "general"
+  });
+  assert.match(msgs.systemPrompt, /You are Prompt Enhancer, a rewriting tool for developers/);
+  assert.equal(msgs.exampleMessages.length, 2);
+  assert.match(msgs.userContent, /^INTENT: debug\n<prompt>/);
+
+  const req = buildChatRequest(msgs, { provider: "qwen_ollama" });
+  const parsedBody = JSON.parse(req.init.body);
+  assert.equal(parsedBody.options.temperature, 0);
+  assert.equal(parsedBody.messages.length, 4); // system + 2 example turns + real prompt
+
+  const xmlRes = parseEnhancementResponse(
+    "<result>Debug and fix the login failure after adding JWT authentication.</result>",
+    "login bug"
+  );
+  assert.equal(
+    xmlRes.improvedPrompt,
+    "Debug and fix the login failure after adding JWT authentication."
+  );
+
+  const compressed = await compressWithSettings(
+    "Could you please kindly explain how auth works? Thank you in advance!",
+    { provider: "qwen_ollama" },
+    async () => ({
+      ok: true,
+      json: async () => ({
+        message: { content: "<result>Explain how auth works.</result>" }
+      })
+    })
+  );
+  assert.equal(compressed.improvedPrompt, "Explain how auth works.");
 });

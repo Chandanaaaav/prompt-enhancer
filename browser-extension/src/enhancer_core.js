@@ -336,9 +336,17 @@ function stripCodeFences(text) {
 }
 
 function cleanDirectPromptText(rawText) {
-  let cleaned = stripCodeFences(rawText)
-    .replace(/^(?:here\s+is\s+(?:the\s+)?(?:optimized|improved|refined)\s+prompt\s*:?\s*)/i, "")
-    .replace(/^(?:optimized|improved|refined)\s+prompt\s*:?\s*/i, "")
+  let inner = String(rawText || "").trim();
+  const resultMatch = inner.match(/<result>([\s\S]*?)<\/result>/i);
+  if (resultMatch) {
+    inner = resultMatch[1].trim();
+  } else {
+    inner = inner.replace(/^<result>\s*/i, "").replace(/\s*<\/result>$/i, "").trim();
+  }
+
+  let cleaned = stripCodeFences(inner)
+    .replace(/^(?:here\s+is\s+(?:the\s+)?(?:optimized|improved|refined|compressed)\s+prompt\s*:?\s*)/i, "")
+    .replace(/^(?:optimized|improved|refined|compressed)\s+prompt\s*:?\s*/i, "")
     .trim();
 
   if (

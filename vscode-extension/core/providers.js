@@ -2,6 +2,7 @@ import {
   buildAnalyzePrompt,
   buildIterateMessages,
   buildOptimizationMessages,
+  buildTokenOptimizerMessages,
   recommendModel,
   resolveModeAndTemplate
 } from "./meta_prompt.js";
@@ -91,13 +92,16 @@ export function getTransport(provider) {
 /**
  * Build fetch(url, init) arguments for the selected AI provider.
  */
-export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
+export function buildChatRequest({ systemPrompt = "", exampleMessages = [], userContent }, settings) {
   const provider = settings?.provider || "offline";
   const defaults = PROVIDER_DEFAULTS[provider] || PROVIDER_DEFAULTS.offline;
   const transport = getTransport(provider);
   const baseUrl = trimTrailingSlash(settings?.baseUrl || defaults.baseUrl);
   const model = (settings?.model || defaults.model).trim();
   const apiKey = (settings?.apiKey || "").trim();
+  const validExamples = Array.isArray(exampleMessages)
+    ? exampleMessages.filter((m) => m && m.role && typeof m.content === "string")
+    : [];
 
   if (transport === "openai_compatible") {
     if (!apiKey && !baseUrl.includes("localhost") && !baseUrl.includes("127.0.0.1")) {
@@ -107,6 +111,7 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const messages = [];
     if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
+    messages.push(...validExamples);
     messages.push({ role: "user", content: userContent });
 
     return {
@@ -114,7 +119,7 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
       init: {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, temperature: 0.2, messages })
+        body: JSON.stringify({ model, temperature: 0, messages })
       }
     };
   }
@@ -122,9 +127,14 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
   if (transport === "gemini") {
     if (!apiKey) throw new Error("API key is required for Google Gemini.");
     const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const contents = validExamples.map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }]
+    }));
+    contents.push({ role: "user", parts: [{ text: userContent }] });
     const body = {
-      contents: [{ role: "user", parts: [{ text: userContent }] }],
-      generationConfig: { temperature: 0.2 }
+      contents,
+      generationConfig: { temperature: 0 }
     };
     if (systemPrompt) body.systemInstruction = { parts: [{ text: systemPrompt }] };
     return {
@@ -142,8 +152,8 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
     const body = {
       model,
       max_tokens: 1024,
-      temperature: 0.2,
-      messages: [{ role: "user", content: userContent }]
+      temperature: 0,
+      messages: [...validExamples, { role: "user", content: userContent }]
     };
     if (systemPrompt) body.system = systemPrompt;
     return {
@@ -164,6 +174,7 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
   if (transport === "ollama") {
     const messages = [];
     if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
+    messages.push(...validExamples);
     messages.push({ role: "user", content: userContent });
     return {
       url: `${baseUrl}/api/chat`,
@@ -184,11 +195,11 @@ export function buildChatRequest({ systemPrompt = "", userContent }, settings) {
 }
 
 export function buildProviderRequest(prompt, settings, options = {}) {
-  const { systemPrompt, userContent } = buildOptimizationMessages(
+  const { systemPrompt, exampleMessages, userContent } = buildOptimizationMessages(
     stripImproveTag(prompt),
     options
   );
-  return buildChatRequest({ systemPrompt, userContent }, settings);
+  return buildChatRequest({ systemPrompt, exampleMessages, userContent }, settings);
 }
 
 /**
@@ -216,10 +227,14 @@ export function extractProviderText(provider, data) {
   return "";
 }
 
-async function callProvider({ systemPrompt, userContent }, settings, fetchImpl = fetch) {
+async function callProvider(
+  { systemPrompt, exampleMessages = [], userContent },
+  settings,
+  fetchImpl = fetch
+) {
   const provider = settings?.provider || "offline";
   const transport = getTransport(provider);
-  const { url, init } = buildChatRequest({ systemPrompt, userContent }, settings);
+  const { url, init } = buildChatRequest({ systemPrompt, exampleMessages, userContent }, settings);
 
   let response;
   try {
@@ -293,9 +308,62 @@ export async function enhanceWithSettings(
     return attachEnhancementMeta(cleanPrompt, offlineEnhance(cleanPrompt, options), resolved);
   }
 
-  const { systemPrompt, userContent, effectiveMode, effectiveTemplate } =
+  const { systemPrompt, exampleMessages, userContent, effectiveMode, effectiveTemplate } =
     buildOptimizationMessages(cleanPrompt, options);
-  const rawText = await callProvider({ systemPrompt, userContent }, settings, fetchImpl);
+  const rawText = await callProvider(
+    { systemPrompt, exampleMessages, userContent },
+    settings,
+    fetchImpl
+  );
+  const parsed = parseEnhancementResponse(rawText, cleanPrompt, {
+    mode: effectiveMode,
+    template: effectiveTemplate
+  });
+  return attachEnhancementMeta(cleanPrompt, parsed, {
+    effectiveMode,
+    effectiveTemplate,
+    systemPrompt
+  });
+}
+
+/**
+ * Compress a verbose prompt into fewer tokens using the Token Optimizer system prompt.
+ */
+export async function compressWithSettings(
+  prompt,
+  settings = DEFAULT_SETTINGS,
+  fetchImpl = fetch
+) {
+  const cleanPrompt = stripImproveTag(prompt);
+  if (!cleanPrompt) {
+    return attachEnhancementMeta("", offlineEnhance("", { mode: "user", template: "concise" }), {
+      effectiveMode: "user",
+      effectiveTemplate: "concise"
+    });
+  }
+
+  const transport = getTransport(settings?.provider || "offline");
+  if (transport === "offline") {
+    const compacted = compactEnhancedPrompt(cleanPrompt);
+    return attachEnhancementMeta(
+      cleanPrompt,
+      {
+        improvedPrompt: compacted,
+        changes: ["Compressed prompt offline"],
+        openQuestions: [],
+        mode: "offline"
+      },
+      { effectiveMode: "user", effectiveTemplate: "concise" }
+    );
+  }
+
+  const { systemPrompt, exampleMessages, userContent, effectiveMode, effectiveTemplate } =
+    buildTokenOptimizerMessages(cleanPrompt);
+  const rawText = await callProvider(
+    { systemPrompt, exampleMessages, userContent },
+    settings,
+    fetchImpl
+  );
   const parsed = parseEnhancementResponse(rawText, cleanPrompt, {
     mode: effectiveMode,
     template: effectiveTemplate
