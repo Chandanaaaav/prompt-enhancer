@@ -8,6 +8,7 @@ import {
 } from "./meta_prompt.js";
 import {
   buildTokenStats,
+  compactEnhancedPrompt,
   offlineAnalyze,
   offlineEnhance,
   parseAnalysisResponse,

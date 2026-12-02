@@ -6,33 +6,126 @@ RULES:
 1. Fix typos and grammar. Keep the user's meaning.
 2. Start with the goal: one verb plus the object.
 3. Add only what the user implied: context, constraints, expected output. Never invent technologies, file names, versions or requirements.
-4. If a critical detail is missing, add at most 2 short placeholders like {{error message}}. Do not ask questions.
+4. If a critical detail is missing, add at most 2 short placeholders like {{error message}} on a separate "Needed:" line. Do not ask questions.
 5. Remove filler (please, thanks, I was wondering) and repetition.
 6. Copy exactly, never change: code blocks, inline code, stack traces, error messages, file paths, identifiers, numbers, versions, URLs, {{placeholders}}.
 7. Same language as the input. Plain text, no markdown headers or bold.
 8. Use labeled lines (Task:, Context:, Constraints:, Output:) only when the prompt is longer than one sentence. Use only the labels that apply.
-9. Never longer than 1.5x the input. For inputs under 15 words, at most 60 words.
-10. If the prompt is already clear and specific, return it with minimal edits.
+9. Add an Output: line that limits the answer when the request is open-ended (for example "overview, main components, data flow").
+10. Never longer than 1.5x the input. For inputs under 15 words, at most 60 words.
+11. If the prompt is already clear and specific, return it with minimal edits.
 
 INTENT is a hint (debug, implement, refactor, explain, review, test, other). Use it to choose labels, but trust the text if they disagree.
 
 Reply with ONLY: <result>the rewritten prompt</result>`;
 
-export const PROMPT_ENHANCER_EXAMPLE = [
-  {
-    role: "user",
-    content: `INTENT: debug
+export const PROMPT_ENHANCER_EXAMPLES_BY_INTENT = {
+  debug: [
+    {
+      role: "user",
+      content: `INTENT: debug
 <prompt>
 fix my login bug its not working after i added jwt
 </prompt>`
-  },
-  {
-    role: "assistant",
-    content: `<result>Task: Debug and fix the login failure occurring after adding JWT authentication.
-Context: Error seen: {{error message}}.
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Debug and fix the login failure occurring after adding JWT authentication.
+Needed: {{error message}}
 Output: Root cause explanation and minimal fix.</result>`
-  }
-];
+    }
+  ],
+  explain: [
+    {
+      role: "user",
+      content: `INTENT: explain
+<prompt>
+tell me everything about how this auth system is working
+</prompt>`
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Explain how the authentication system works.
+Output: Overview, main components, and data flow.</result>`
+    }
+  ],
+  implement: [
+    {
+      role: "user",
+      content: `INTENT: implement
+<prompt>
+pls add dark mode toggle to the settings page
+</prompt>`
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Implement a dark mode toggle on the settings page.
+Constraints: Persist user preference without breaking existing layout.
+Output: Minimal code changes and verification steps.</result>`
+    }
+  ],
+  refactor: [
+    {
+      role: "user",
+      content: `INTENT: refactor
+<prompt>
+clean up userService.js its getting messy
+</prompt>`
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Refactor userService.js to improve readability and reduce duplication.
+Constraints: Keep existing public API and behavior unchanged.
+Output: Refactored code and brief summary of changes.</result>`
+    }
+  ],
+  review: [
+    {
+      role: "user",
+      content: `INTENT: review
+<prompt>
+check my pr for bugs and security issues
+</prompt>`
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Review the pull request for bugs and security issues.
+Needed: {{PR diff or files}}
+Output: Findings ordered by severity with suggested fixes.</result>`
+    }
+  ],
+  test: [
+    {
+      role: "user",
+      content: `INTENT: test
+<prompt>
+write unit tests for the payment helper
+</prompt>`
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Write unit tests for the payment helper covering normal and edge cases.
+Needed: {{payment helper code}}
+Output: Executable test cases and assertions.</result>`
+    }
+  ],
+  other: [
+    {
+      role: "user",
+      content: `INTENT: other
+<prompt>
+i was wondering if u could help me prepare a release checklist
+</prompt>`
+    },
+    {
+      role: "assistant",
+      content: `<result>Task: Create a release checklist.
+Output: Concise checklist covering pre-release checks, deployment, and rollback.</result>`
+    }
+  ]
+};
+
+export const PROMPT_ENHANCER_EXAMPLE = PROMPT_ENHANCER_EXAMPLES_BY_INTENT.debug;
 
 export const TOKEN_OPTIMIZER_SYSTEM_PROMPT = `You compress prompts. Rewrite the text in <prompt></prompt> to use fewer tokens with the same meaning and requirements.
 Rules: remove filler, politeness, hedging and repetition; use imperative verbs and fragments; merge duplicate instructions; keep every constraint, number, name, example and output requirement; copy code blocks, inline code, paths, errors, URLs and {{placeholders}} exactly; add nothing; do not answer the prompt; if nothing can be removed safely, return the text unchanged.
@@ -709,7 +802,7 @@ export function buildOptimizationMessages(prompt, options = {}) {
     const intent = detectDeveloperIntent(prompt, effectiveTemplate);
     return {
       systemPrompt,
-      exampleMessages: PROMPT_ENHANCER_EXAMPLE,
+      exampleMessages: PROMPT_ENHANCER_EXAMPLES_BY_INTENT[intent] || PROMPT_ENHANCER_EXAMPLES_BY_INTENT.other,
       userContent: `INTENT: ${intent}\n<prompt>\n${String(prompt || "")}\n</prompt>`,
       effectiveMode,
       effectiveTemplate,

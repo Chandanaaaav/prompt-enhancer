@@ -310,8 +310,17 @@ test("developer XML prompt wrapping, example turn injection, and <result> extrac
     template: "general"
   });
   assert.match(msgs.systemPrompt, /You are Prompt Enhancer, a rewriting tool for developers/);
+  assert.match(msgs.systemPrompt, /separate "Needed:" line/);
+  assert.match(msgs.systemPrompt, /overview, main components, data flow/);
   assert.equal(msgs.exampleMessages.length, 2);
   assert.match(msgs.userContent, /^INTENT: debug\n<prompt>/);
+
+  const explainMsgs = buildOptimizationMessages("tell me how this project works", {
+    mode: "auto",
+    template: "general"
+  });
+  assert.equal(explainMsgs.intent, "explain");
+  assert.match(explainMsgs.exampleMessages[0].content, /^INTENT: explain/);
 
   const req = buildChatRequest(msgs, { provider: "qwen_ollama" });
   const parsedBody = JSON.parse(req.init.body);
@@ -338,4 +347,10 @@ test("developer XML prompt wrapping, example turn injection, and <result> extrac
     })
   );
   assert.equal(compressed.improvedPrompt, "Explain how auth works.");
+
+  const offlineComp = await compressWithSettings(
+    "Kindly fix `auth.js` in order to work.",
+    { provider: "offline" }
+  );
+  assert.equal(offlineComp.improvedPrompt, "fix `auth.js` to work.");
 });
